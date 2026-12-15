@@ -47,6 +47,17 @@ ROLE_LAYOUT_NAMES = {
 FALLBACK_LAYOUT_IDX = {"title": 0, "content": 1, "section": 2, "two_content": 3, "title_only": 5, "blank": 6}
 
 
+def _nslides(prs):
+    """稳健获取幻灯片数: 兼容 python-pptx 不同版本的内部结构。"""
+    try:
+        return len(prs.slides)
+    except Exception:
+        try:
+            return len(prs.slides._sldIdLst)
+        except Exception:
+            return len(list(prs.slides))
+
+
 def _ph_type(sh):
     try:
         return sh.placeholder_format.type
@@ -263,7 +274,7 @@ def _render_page(prs, page, blank):
 
 def _edit_page(prs, page, blank):
     idx = int(page.get("index", 1)) - 1
-    if idx < 0 or idx >= len(prs.slides._sldIdLst):
+    if idx < 0 or idx >= _nslides(prs):
         return _render_page(prs, page, blank)
     slide = prs.slides[idx]
     title = page.get("title", "")
@@ -347,7 +358,7 @@ def main(argv):
         prs.save(out_path)
         manifest["ok"] = True
         manifest["deck_path"] = out_path
-        manifest["slide_count"] = len(prs.slides._sldIdLst)
+        manifest["slide_count"] = _nslides(prs)
         manifest["mode"] = mode
     except Exception as e:
         manifest["errors"].append(traceback.format_exc(limit=5))

@@ -44,6 +44,16 @@ def _norm(s):
     return re.sub(r"\s+", " ", (s or "")).strip()
 
 
+def _nslides(prs):
+    try:
+        return len(prs.slides)
+    except Exception:
+        try:
+            return len(prs.slides._sldIdLst)
+        except Exception:
+            return len(list(prs.slides))
+
+
 def _soffice_bin():
     for b in ("soffice", "libreoffice"):
         p = shutil.which(b)
@@ -77,7 +87,7 @@ def main(argv):
     if HAS_PPTX and os.path.exists(deck):
         try:
             prs = Presentation(deck)
-            slide_count = len(prs.slides._sldIdLst)
+            slide_count = _nslides(prs)
             for slide in prs.slides:
                 title = ""
                 for sh in slide.shapes:
