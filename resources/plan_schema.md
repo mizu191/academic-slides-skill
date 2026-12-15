@@ -1,0 +1,61 @@
+# plan.json 与 result.json 字段契约
+
+本文件是 `build_deck.py` / `render_verify.py` / `verify_fidelity.py` 与模型之间约定的中间产物 schema。模型负责"理解与取舍"，脚本负责"确定性地渲染与校验"。
+
+## 1. plan.json（模型产出，脚本消费）
+
+顶层字段：
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `output_dir` | string | 是 | 最终产物目录，通常 `/app/output` |
+| `template_pptx` | string|null | 否 | 母版/布局模板 .pptx 绝对路径；无则 `null` 用内置风格 |
+| `starting_deck_pptx` | string|null | 否 | 需改写的起始演示稿路径；有则进入"编辑模式" |
+| `title` | string | 是 | 演示稿总标题 |
+| `audience` | string | 是 | 听众（导师/评审/同行…） |
+| `minutes` | number | 否 | 预计时长（分钟） |
+| `slide_count` | number | 是 | 目标页数（与约束一致） |
+| `language` | string | 是 | 成稿语言，如 `zh` / `en` |
+| `deck` | list[page] | 是 | 每页定义，见下 |
+
+page 对象字段：
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `index` | int | 是 | 1 起，页序 |
+| `role` | string | 是 | 叙事角色，取值见 SKILL.md 第 5 节 |
+| `title` | string | 是 | 页标题（短） |
+| `claim` | string | 是 | 一句话页级主张（讲稿骨架） |
+| `bullets` | list[string] | 否 | 要点，≤5 条，每条 ≤90 字符 |
+| `subtitle` | string | 否 | 封面/章节页副题 |
+| `figure` | object | 否 | `{"path","caption","label","kind","paper_page","width_in","position"}`；`kind` ∈ `original_crop/replotted/table`；`position` ∈ `right/left/full` |
+| `table` | object | 否 | `{"headers":[..],"rows":[[..]],"caption":"..","source":"Table N"}` |
+| `speaker_notes` | string | 是 | 讲稿，含证据定位 |
+| `evidence` | list[object] | 是 | 见下，至少一条（封面可空） |
+
+evidence 对象字段：
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `type` | string | 是 | `section / figure / table / data` |
+| `ref` | string | 是 | 定位，如 `Sec 3.2`、`Fig. 3`、`Table 1` |
+| `quote` | string | 是 | 原文逐字短引（数字/论断的出处），供逐字校验 |
+| `paper_page` | int | 是 | 论文页码（渲染 PDF 的物理页） |
+
+约束：`len(deck) == slide_count`；`quote` 必须能在 `paper.txt` 中逐字匹配（见 verify_fidelity.py）。
+
+## 2. result.json（最终交付，模型产出）
+
+必须"镜像 `case.json` 中 `output_contract` 的全部字段" + 标准字段。标准字段见 SKILL.md 第 5 节；字段含义：
+
+- `deck`：可编辑演示文件的元信息（路径/页数/听众/时长/标题/语言）。
+- `pages`：页级结构（角色/标题/主张/要点/图/讲稿）——对应题面"可编辑演示文件"的页级结构。
+- `evidence_map`：页级证据映射——对应题面"页级证据映射"。
+- `rendering` + `versions` + `change_log`：渲染与版本记录——对应题面"渲染与版本记录"。
+- `sources`：事实来源文件清单；`uncertainty`/`limitations`：诚实声明不确定与局限。
+
+`build_deck.py` 会输出 `manifest.json`（页清单），可直接作为 `pages` 的骨架；`render_verify.py` 输出 `render_manifest.json`，可直接作为 `rendering` 的骨架。模型只需把它们并入 result.json 并补齐 `evidence_map`、`change_log`、`uncertainty`、`limitations` 与 `output_contract` 专属字段。
+
+## 3. 示例（示意，非正式案例结果）
+
+见 `resources/examples/example_plan.json` 与 `resources/examples/example_result.json`。

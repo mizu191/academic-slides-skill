@@ -1,0 +1,21 @@
+{
+  "_note": "示意输入示例，非正式案例；正式输入为运行时 /input/case.json，以实际字段为准。",
+  "case_id": "demo-001",
+  "task": "把论文组织成 12 页、面向导师的 15 分钟组会汇报，保留证据定位。",
+  "materials": {
+    "paper": "/input/paper.pdf",
+    "template": "/input/template.pptx"
+  },
+  "constraints": {
+    "audience": "导师",
+    "minutes": 15,
+    "slide_count": 12,
+    "language": "zh"
+  },
+  "output_contract": {
+    "deck_path": "string",
+    "pages": "list",
+    "evidence_map": "list",
+    "render_record": "object"
+  }
+}

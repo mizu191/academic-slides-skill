@@ -1,0 +1,57 @@
+{
+  "_note": "示意 plan.json（仅 4 页片段，非正式案例）。正式运行时由模型按真实论文产出，页数须等于 case.json 的 slide_count。",
+  "output_dir": "/app/output",
+  "template_pptx": "/input/template.pptx",
+  "starting_deck_pptx": null,
+  "title": "示例：X 方法的性能与局限",
+  "audience": "导师",
+  "minutes": 15,
+  "slide_count": 4,
+  "language": "zh",
+  "deck": [
+    {
+      "index": 1,
+      "role": "title",
+      "title": "示例：X 方法的性能与局限",
+      "subtitle": "论文题录 · 2024 · 组会汇报",
+      "bullets": [],
+      "speaker_notes": "开场：一句话说明这篇论文做了什么、今天重点讲哪两个结果与一个限制。",
+      "evidence": []
+    },
+    {
+      "index": 2,
+      "role": "gap",
+      "title": "研究问题与缺口",
+      "claim": "现有方法在低样本下误差偏高，本文提出 X 方法。",
+      "bullets": ["现有方法误差均值 12.3%（Fig. 2）", "低样本（n<30）下缺口最明显", "本文目标：误差降至 5% 以下"],
+      "speaker_notes": "先给缺口数字 12.3%，再给目标，证据在 Sec 1.2 与 Fig. 2。",
+      "evidence": [
+        {"type": "section", "ref": "Sec 1.2", "quote": "the mean error of baseline methods reaches 12.3%", "paper_page": 2},
+        {"type": "figure", "ref": "Fig. 2", "quote": "baseline error under small samples", "paper_page": 3}
+      ]
+    },
+    {
+      "index": 3,
+      "role": "methods",
+      "title": "方法：三步流程",
+      "claim": "X 方法由归一化、回归、校准三步组成。",
+      "bullets": ["Step 1 归一化", "Step 2 回归", "Step 3 校准"],
+      "speaker_notes": "方法压成三步，每步一句话，证据在 Sec 2。",
+      "evidence": [
+        {"type": "section", "ref": "Sec 2.1", "quote": "we first normalize each feature", "paper_page": 4}
+      ]
+    },
+    {
+      "index": 4,
+      "role": "results",
+      "title": "结果：误差降至 4.7%",
+      "claim": "X 方法把均值误差从 12.3% 降到 4.7%。",
+      "bullets": ["均值误差 4.7%（Fig. 5）", "相比基线下降 7.6 个百分点"],
+      "figure": {"path": "/app/output/figs/fig5.png", "label": "Fig. 5", "caption": "Fig. 5 误差对比", "kind": "original_crop", "paper_page": 8, "position": "right", "width_in": 4.6},
+      "speaker_notes": "直接引用 Fig. 5 的 4.7%，与开场 12.3% 呼应，证据在 Sec 3.1。",
+      "evidence": [
+        {"type": "figure", "ref": "Fig. 5", "quote": "mean error of 4.7%", "paper_page": 8}
+      ]
+    }
+  ]
+}

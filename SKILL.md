@@ -1,0 +1,175 @@
+---
+name: academic-slides
+description: 把一篇论文或科研材料做成可讲的学术汇报 PPT：提取研究问题/方法/结果/限制形成主线，规划页级主张与讲解顺序，按给定母版/布局生成或编辑可编辑演示稿（PPTX）并写讲稿备注，为每页保留论文定位（图/表/章节/数据）作为证据映射，导出 PDF/PNG 预览并检查溢出、字体、裁切。当任务要求生成学术演示文稿、按指令改写演示稿、插入论文图表、或在模板约束下导出渲染时使用。
+---
+
+# 学术汇报 PPT 生成与编辑（academic-slides）
+
+把科研材料"翻译"成可讲、可查、可编辑的幻灯片。本 Skill 的核心不是把论文段落搬进页面，而是：**取舍与重排 + 页级主张 + 证据可追溯 + 模板不塌 + 导出可复核**。
+
+## 1. 何时使用 / 完成标准
+
+适用：给定一篇论文或研究材料（PDF 为主，可能附数据表、已有初稿、母版模板），要求产出学术汇报演示稿的场景——组会、开题/中期、答辩、评审、基金申请。
+
+完成标准（缺一不可）：
+1. **可编辑演示文件**：能打开、能播放、能编辑；页数、页序、每页叙事角色符合输入约束（听众/时长/页数）。
+2. **页级证据映射**：每页内容都能定位到论文的图、表、章节或数据；数字、符号、图注与原文逐字一致，无编造、无按印象取整。
+3. **渲染与版本记录**：源文件 + 导出件（PDF/PNG 预览）+ 模板/字体 + 修改记录齐备，他人可复核、可复跑。
+
+不适用/边界：本 Skill 不负责论文精读综述、科研绘图算法本身、学术写作润色，也不开发 PPT 软件；不生成凭空捏造的曲线或"看起来像结果"的示意图——无数据来源的图一律用原图或明确标注为占位。
+
+## 2. 输入约定（先读，再动手）
+
+运行时原始输入固定为：
+- `/input/case.json`：案例任务、材料路径、输入约束、`output_contract`（输出字段契约）。
+- `/input/task.md`：题目总说明。
+- 材料与工件（论文 PDF、母版模板 .pptx、起始演示稿 .pptx、数据表等）由案例提供，路径以 `case.json` 实际字段为准，**不要凭标签猜测内容**。
+
+工作目录 `/app/work`；最终实际结果与可编辑工件写到 `/app/output`。
+
+第一步必须**完整读取并打印 `case.json` 的结构**（键名树 + 关键值），据此确认下列各项（键名可能与示例不同，按语义定位）：
+- `case_id`
+- 论文/材料路径（常见键：`paper`, `material`, `materials`, `reference`, `input_file`；常见值：`/input/paper.pdf`）
+- 母版模板路径（`template`, `master`, `layout_template`）
+- 起始演示稿路径（`starting_deck`, `source_deck`, `existing_deck`，可能为空）
+- 输入约束：`audience`（听众）、`minutes`/`duration`（时长）、`slide_count`/`page_count`/`max_slides`（页数）、`language`
+- 输出契约：`output_contract` / `outputs` / `expected_outputs` / `result_schema`（**必须逐字段镜像到 result.json**）
+- 任何"全源/不确定性"规则（`full_source`, `uncertainty` 等要求）
+
+如果某个必需路径或契约字段缺失，记录下来并在 result.json 中如实标注 `uncertainty` / `limitations`，**不要补造**。
+
+## 3. 硬性规则（每一条都针对常见翻车点）
+
+1. **数字与符号逐字忠实**：幻灯片上出现的每个数字、单位、统计量、公式符号、引用编号，必须能从论文解析文本中逐字找到（允许仅合并连字符/换行）。禁止按印象取整、禁止"约等于"改写原文精确值、禁止用示例数字冒充结果。
+2. **图不凭空生成**：论文有原图 → 从渲染 PDF 裁出原图（见流程 1）；论文有数据表且案例明确允许重绘 → 才可用脚本重绘并标注"重绘自 Table N"；否则用原图。任何情况下不放占位图替代真实结果图，确需占位要显式标注 `placeholder: true`。
+3. **不破坏母版**：用 python-pptx 打开模板，只向 `slides` 添加/修改幻灯片内容（标题、正文、图片、备注），**不修改** `slide_layouts`、`slide_masters`、主题颜色/字体定义。起始稿模式下只改目标页，不改其他页与母版。
+4. **一页一个主张**：每页 = 一个"页级主张"（该页的一句话结论）+ ≤5 条要点（每条 ≤90 字符，中文约 ≤45 字）+ 可选图/表。正文不整段粘贴。
+5. **页数服从约束**：按 `slide_count` 规划；超限时必须合并/拆页到符合约束，不能为了塞内容违反页数。
+6. **讲稿备注写全**：每页 `speaker_notes` 写"这句怎么讲 + 证据在哪"，让听众能跟上，也让复核者能对上来源。
+7. **每一步可回退**：每轮生成都写版本号（`deck_v1.pptx`, `deck_v2.pptx` …）与 `change_log`，最终交付版固定命名为 `deck.pptx`，其余保留为历史版本。
+
+## 4. 六阶段流程
+
+### 阶段 0：读题与盘点（1–2 次模型请求）
+- 读 `/input/case.json`、`/input/task.md`，打印结构。
+- 用 shell 列出 `/input` 与所有材料目录，确认论文/模板/起始稿真实存在、可读（`ls -la`、`file`）。
+- 定下：听众、时长、页数、语言、输出契约字段、模板路径。
+
+### 阶段 1：解析论文（工具为主，模型只做判断）
+1. 提取全文文本：`pdftotext -layout /input/<paper>.pdf /app/work/paper.txt`（扫描件无文本时改用 OCR 工具，并记录 `ocr: true`）。
+2. 逐页渲染：`pdftoppm -png -r 150 /input/<paper>.pdf /app/work/page`，得 `page-01.png …`。
+3. 读 `paper.txt`，产出结构化摘记（可写在 `/app/work/notes.md`，不必进交付）：
+   - 研究问题（research question）、方法（methods，压缩为步骤）、结果（results，含关键数字+其出处页码）、限制（limitations）。
+   - 图清单：`Fig N — 图注原文 — 所在页 P`；表清单：`Table N — 表题 — 所在页 P`；章节结构。
+   - **每个关键数字都记下出处**（第几页/第几节 + 原文短引），这是证据映射的原料。
+4. 需要图时，从 `page-XX.png` 裁出该图区域（用 `pdftoppm` 高分辨率 + Python/PIL 按图注位置裁切），存 `/app/output/figs/figN.png`，**并记录来源页**。若论文是位图、图内无矢量数据 → 只能引用原图，标注 `kind: original_raster`。
+
+### 阶段 2：页级规划（写 plan.json，这是本 Skill 的关键中间产物）
+按约束页数，把主线拆成页，每页定"角色 + 标题 + 主张 + 要点 + 图/表 + 讲稿 + 证据"。页序建议（可据案例调整，遵循"问题→方法→结果→限制→结论"主线）：
+1 封面（题/作者/出处/日期场合）→ 2 背景与动机 → 3 研究问题与缺口 → 4 方法（1–2 页，压缩为步骤）→ 5..N-2 结果（每个关键结果单独成页，图/表先行，主张在后）→ N-1 限制 → N 结论/展望。参考文献页按需。
+
+规划时自问（防"段落塞页"）：这页的一句话主张是什么？听众听完能带走什么？图 3 和图 4 谁先出现更顺？要点 ≤5 了吗？
+
+### 阶段 3：生成/编辑 deck（脚本 + 内联兜底）
+- 首选：`python3 <skill_dir>/resources/build_deck.py /app/work/plan.json /app/output/deck.pptx`
+  `<skill_dir>` 即本 SKILL.md 所在目录（通常 `/skills/weekly-skill`）；找不到脚本时，按本文件第 6 节的内联代码片段自行用 python-pptx 实现。
+- 脚本打开模板（或起始稿），复用其 layout/placeholder 与主题，只填内容；无模板时用内置简洁学术风（白底、深灰正文、单强调色、统一页脚）。
+- 起始稿模式：只改 `plan.json` 指定的页；新增页用模板的对应 layout。
+- 生成后立即把 `deck.pptx` 复制一份 `deck_v<n>.pptx` 备查，并记录 `change_log`。
+
+### 阶段 4：渲染与校验（脚本）
+1. 渲染 PDF：`python3 <skill_dir>/resources/render_verify.py /app/output/deck.pptx /app/output/render`
+   （内部调用 LibreOffice `soffice --headless --convert-to pdf`，再 `pdftoppm` 出 PNG；失败则降级到 latex-compiler 或浏览器自动化截图，并记录降级原因。）
+2. 校验项：PDF 页数 == deck 页数；每页文本未丢失（PDF 文本 vs deck 文本）；字体是否可用（对比 PPTX 使用的字体与 `fc-list` 可用字体，缺失即告警）；图片是否被裁（估计文本框高度 vs 占位框高度，超限告警）。
+3. 若发现溢出/缺字体/裁切：**减少要点或拆页**，改 `plan.json` 重跑阶段 3–4，直到通过或记录为已知问题。优先改内容，不靠缩小字号硬塞。
+
+### 阶段 5：证据映射与 result.json
+- 用阶段 1 的摘记生成 `evidence_map`：每页 → 论文图/表/章节/数据 + 原文短引 + 页号，并对每条短引做"原文子串校验"（可用 `python3 <skill_dir>/resources/verify_fidelity.py /app/work/paper.txt /app/work/plan.json` 辅助）。
+- 写 `/app/output/result.json`：**先镜像 `case.json` 中 `output_contract` 的每一个字段**，再补齐本文件第 5 节的标准字段（`case_id`, `status`, `deck`, `pages`, `evidence_map`, `rendering`, `versions`, `change_log`, `sources`, `uncertainty`, `limitations`）。
+
+### 阶段 6：终检（提交前必做）
+1. `result.json` 是合法 JSON，含 `case_id`，且 `output_contract` 的每个字段都有值。
+2. 每页每个数字：回 `paper.txt` 用 grep 复核一遍，找不到逐字匹配的立即改回原文。
+3. 图注、图表编号与论文一致；页数、页序符合约束。
+4. `/app/output` 下齐备：`deck.pptx`、`deck.pdf`、`render/page-*.png`、`result.json`、`figs/`、版本与记录。
+5. 有失败/不确定就写进 `status`（`success`/`partial`/`failed`）与 `uncertainty`，**不假装成功**。
+
+## 5. 输出结构（result.json 标准字段）
+
+`result.json` 必含：镜像 `output_contract` 全部字段 + 以下标准字段（字段名与题面三类输出对应：可编辑演示文件 / 页级证据映射 / 渲染与版本记录）。
+
+```json
+{
+  "case_id": "来自 case.json",
+  "status": "success | partial | failed",
+  "deck": {"path": "deck.pptx", "pages": 12, "audience": "…", "minutes": 15, "title": "…", "language": "…"},
+  "pages": [
+    {
+      "index": 1,
+      "role": "title | motivation | gap | research_question | methods | results | discussion | limitations | conclusion | references",
+      "title": "页标题",
+      "claim": "该页一句话主张",
+      "bullets": ["要点1", "要点2"],
+      "figures": [{"label": "Fig. 3", "path": "figs/fig3.png", "kind": "original_crop | replotted | table", "caption": "图注原文", "paper_page": 5}],
+      "speaker_notes": "讲稿：怎么讲 + 证据在哪"
+    }
+  ],
+  "evidence_map": [
+    {"page": 1, "claim": "…", "source_type": "section | figure | table | data", "source_ref": "Sec 3.2 / Fig. 3 / Table 1", "quote": "原文逐字短引", "paper_page": 5, "verified": true}
+  ],
+  "rendering": {
+    "pdf": "deck.pdf",
+    "previews": ["render/page-01.png"],
+    "template": "…", "fonts_used": ["…"], "missing_fonts": [],
+    "checks": [{"page": 1, "issue": "overflow | font | image_crop | none", "status": "ok | warn | fail", "detail": "…"}]
+  },
+  "versions": [{"file": "deck_v1.pptx", "note": "初稿", "status": "superseded"}, {"file": "deck.pptx", "note": "交付版", "status": "deliverable"}],
+  "change_log": [{"step": "…", "what": "…", "why": "…", "file": "…"}],
+  "sources": ["/input/paper.pdf", "/input/template.pptx"],
+  "uncertainty": ["不确定/无法判断处，逐条说明"],
+  "limitations": ["本稿局限/缺失处，逐条说明"]
+}
+```
+
+若 `output_contract` 对字段名/结构另有规定，**以其为准**，上面标准字段作为补充保留（不冲突即可）。`status` 取值建议与平台 `attempt_outcome_enum` 一致：`success | partial | failed | stuck`。
+
+## 6. 脚本使用与内联兜底
+
+资源脚本（与本 SKILL.md 同目录的 `resources/`）：
+- `build_deck.py`：读 `plan.json`，产出 `deck.pptx` + `manifest.json`。依赖 `python-pptx`（`python3 -c "import pptx"` 检查，缺则 `pip install python-pptx`）。
+- `render_verify.py`：`deck.pptx` → `deck.pdf` → `render/page-*.png` + `render_manifest.json`（含逐页检查）。
+- `verify_fidelity.py`：`paper.txt` vs `plan.json` 的逐字证据校验，产出 `fidelity_report.json`。
+- `plan_schema.md`：`plan.json` 与 `result.json` 的完整字段说明。
+
+### 内联兜底（脚本缺失/失败时用 python-pptx 直接写）
+```python
+from pptx import Presentation
+from pptx.util import Inches, Pt
+# 打开模板以继承主题/布局（无模板则 Presentation() 后手动设 16:9）
+prs = Presentation("/input/template.pptx")          # 有模板
+# prs = Presentation(); prs.slide_width=Inches(13.333); prs.slide_height=Inches(7.5)  # 无模板
+slide = prs.slides.add_slide(prs.slide_layouts[1])  # 1 = Title and Content（按模板实际布局选择）
+# 填标题/正文/图片占位符，只改内容不改母版；备注用 slide.notes_slide.notes_text_frame.text
+prs.save("/app/output/deck.pptx")
+```
+要点：`pip install python-pptx`（如缺）；图片用 `slide.shapes.add_picture(path, Inches(x), Inches(y), width=Inches(w))`；保持每页要点 ≤5；备注写全。
+
+## 7. 异常处理（识别并处置，不假装成功）
+
+| 情况 | 处置 |
+|---|---|
+| 论文为扫描件无文本层 | 用 OCR 工具；result.json 标注 `ocr: true` 且把低置信段落列入 `uncertainty` |
+| 论文无图 / 图为位图无法取数 | 只引用原图，`kind: original_raster`；不重绘 |
+| 模板槽位不足 | 用相近 layout 或手动文本框，`rendering.checks` 记录；不缩小字号硬塞 |
+| 字体缺失 | `font-discovery`（fc-list）查可用字体，替换为同族可用字体并记录 |
+| 页数超限 | 合并/拆页，重跑规划，不违反约束 |
+| 导出/渲染失败 | 降级：soffice → latex-compiler → 浏览器自动化截图；记录降级与原因 |
+| 数据/路径缺失 | result.json 标 `partial`/`failed` 并写 `limitations`，**不补造** |
+
+## 8. 最小调用示例（示意，非正式案例结果）
+
+输入 `case.json`（示意）：
+```json
+{"case_id":"demo-001","task":"12页、15分钟、面向导师的组会汇报","materials":{"paper":"/input/paper.pdf","template":"/input/template.pptx"},"constraints":{"audience":"导师","minutes":15,"slide_count":12,"language":"zh"},"output_contract":{"deck_path":"string","evidence_map":"list","render_record":"object"}}
+```
+流程：阶段 0 读题 → 阶段 1 `pdftotext`/`pdftoppm` 解析论文 → 阶段 2 写 `plan.json`（12 页）→ 阶段 3 `build_deck.py` 生成 `deck.pptx` → 阶段 4 `render_verify.py` 导出并校验 → 阶段 5 生成 `evidence_map` 与 `result.json` → 阶段 6 数字逐字复核后交付。示意输出见 `resources/examples/example_result.json`（**标明为示例**）。

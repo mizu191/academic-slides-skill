@@ -1,0 +1,23 @@
+{
+  "_note": "示意 result.json（与 example_plan.json 对应的片段，非正式案例结果；正式运行时由 Skill 按真实论文产出）。",
+  "case_id": "demo-001",
+  "status": "success",
+  "deck_path": "deck.pptx",
+  "deck": {"path": "deck.pptx", "pages": 4, "audience": "导师", "minutes": 15, "title": "示例：X 方法的性能与局限", "language": "zh"},
+  "pages": [
+    {"index": 1, "role": "title", "title": "示例：X 方法的性能与局限", "claim": "本文研究 X 方法。", "bullets": [], "figures": [], "speaker_notes": "开场…"},
+    {"index": 2, "role": "gap", "title": "研究问题与缺口", "claim": "现有方法在低样本下误差偏高。", "bullets": ["现有方法误差均值 12.3%（Fig. 2）"], "figures": [], "speaker_notes": "…"},
+    {"index": 3, "role": "methods", "title": "方法：三步流程", "claim": "X 方法由三步组成。", "bullets": ["Step 1 归一化", "Step 2 回归", "Step 3 校准"], "figures": [], "speaker_notes": "…"},
+    {"index": 4, "role": "results", "title": "结果：误差降至 4.7%", "claim": "误差从 12.3% 降到 4.7%。", "bullets": ["均值误差 4.7%（Fig. 5）"], "figures": [{"label": "Fig. 5", "path": "figs/fig5.png", "kind": "original_crop", "caption": "Fig. 5 误差对比", "paper_page": 8}], "speaker_notes": "…"}
+  ],
+  "evidence_map": [
+    {"page": 2, "claim": "现有方法误差均值 12.3%", "source_type": "section", "source_ref": "Sec 1.2", "quote": "the mean error of baseline methods reaches 12.3%", "paper_page": 2, "verified": true},
+    {"page": 4, "claim": "误差降至 4.7%", "source_type": "figure", "source_ref": "Fig. 5", "quote": "mean error of 4.7%", "paper_page": 8, "verified": true}
+  ],
+  "render_record": {"pdf": "deck.pdf", "previews": ["render/page-01.png", "render/page-02.png", "render/page-03.png", "render/page-04.png"], "template": "/input/template.pptx", "fonts_used": [], "missing_fonts": [], "checks": [{"check": "page_count", "status": "ok", "detail": "ppt=4 pdf/png=4"}]},
+  "versions": [{"file": "deck_v1.pptx", "note": "初稿", "status": "superseded"}, {"file": "deck.pptx", "note": "交付版", "status": "deliverable"}],
+  "change_log": [{"step": "generate", "what": "由 plan.json 生成 4 页 deck", "why": "初始交付", "file": "deck.pptx"}],
+  "sources": ["/input/paper.pdf", "/input/template.pptx"],
+  "uncertainty": [],
+  "limitations": []
+}
