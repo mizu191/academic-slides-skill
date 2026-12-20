@@ -1,72 +1,117 @@
-# academic-slides：学术汇报 PPT 生成与编辑 Skill
+# academic-slides：端到端学术 PPT 生成与编辑 Skill
 
-把一篇论文或科研材料组织成**结构清楚、证据可追溯、可编辑、符合模板**的学术汇报演示稿。本 Skill 面向可加载 Skill 的 Agent（Harness），也可由人按流程手工执行。
+面向 Playground challenge `ppt-6ad93034`，也可用于支持本地 Skill 的 Agent。目标是把真实论文/科研材料转成**可编辑、证据可追溯、模板约束可验证、导出件完整**的学术演示稿。
 
-## 1. 它解决什么
+## 这版解决的核心问题
 
-科研人员高频场景：把同一份材料"翻译"成组会/开题/答辩/评审/基金汇报。常见翻车点被逐条反制：
+不再要求 Agent 手工拼接 result.json 或凭记忆补齐日志。科学判断与确定性交付分离：
 
-| 常见失败 | 本 Skill 的规则 |
+- **模型**：阅读全文、组织叙事、决定页级 claim、选择证据和图像、撰写口播。
+- **工具**：PDF 定位、原图裁切、PPTX 生成、数字/短引校验、渲染、版本与 diff、契约镜像、整稿终检。
+- **失败语义**：科学忠实、渲染、母版或契约任一硬门失败均返回非零，并保留诚实的 partial 结果。
+
+## 标准用法
+
+```bash
+S=/skills/weekly-skill/resources
+
+python3 $S/init_case.py /input/case.json /app/output
+python3 $S/prepare_materials.py --case /input/case.json --work /app/work --log /app/output/run.log
+
+# 模型根据真实材料编写 /app/work/plan.json；需要论文图时运行 crop_asset.py。
+python3 $S/run_pipeline.py \
+  --case /input/case.json --plan /app/work/plan.json \
+  --paper-text /app/work/paper.txt --output /app/output
+```
+
+可选参数：
+
+- `--source PATH`：把论文之外的真实数据表文本纳入数字/短引检索，可重复。
+- `--overrides PATH`：为案例专有 output_contract 字段提供真实产物的语义映射。
+
+## 资源
+
+| 文件 | 作用 |
 |---|---|
-| 把摘要/段落整段塞进页面 | 一页一个主张，要点 ≤5、每条 ≤90 字符 |
-| 关键数字抄错或按印象取整 | 数字逐字忠实 + `verify_fidelity.py` 逐字校验 |
-| 图表放占位图或凭空生成 | 原图优先裁取，重绘仅限有数据表且明确允许 |
-| 模板字体/配色/母版被覆盖 | 只填内容，不改母版/布局/主题 |
-| 导出后溢出/缺字体/裁切 | `render_verify.py` 导出并逐项检查 |
-| 多轮后说不清交付版 | 版本化命名 + `change_log`，交付版固定 `deck.pptx` |
+| `SKILL.md` | 触发条件、科学规则、完整工作流与完成标准 |
+| `resources/prepare_materials.py` | 从真实 PDF 提取全文/逐页文本、渲染页面、建立图表候选索引与 SHA-256 |
+| `resources/init_case.py` | 输入盘点、契约底稿、partial 超时保护与运行日志 |
+| `resources/crop_asset.py` | 只裁切真实页面图像，记录源页、坐标、像素尺寸与哈希 |
+| `resources/build_deck.py` | 校验 plan，生成/编辑 PPTX，保留母版，支持原生表格与逐页 diff |
+| `resources/verify_fidelity.py` | 校验证据短引及页面、图注、表格、讲稿中的所有数字 |
+| `resources/render_verify.py` | 真实 PPTX→PDF→PNG，页数/文本/字体/溢出检查与连续命名 |
+| `resources/assemble_result.py` | 从实际产物自动组装 result.json、evidence_map、quality_metrics 和 page_audit |
+| `resources/final_check.py` | PPTX XML 内容/备注核验、master/layout/theme 字节比较、递归契约与导出件终检 |
+| `resources/run_pipeline.py` | 编排全部质量门、版本检查点、日志和 honest partial |
+| `resources/plan_schema.md` | 输入 plan 与标准结果字段 |
+| `resources/examples/` | 通用接口示例，不是正式案例答案 |
 
-## 2. 组成与依赖
+## plan 的关键约束
 
+- 完整流水线要求 plan 描述**最终稿全部页面**，包括编辑任务中的未修改页。
+- 每页有 title、claim、speaker_notes；非封面/目录/参考文献页有至少一条 evidence。
+- 每页至多 5 条要点，每条至多 90 字符；title 是短标签，claim 是完整结论。
+- evidence 包含 `type`、`ref`、至少 4 字符的原文 `quote` 和正整数 `paper_page`。
+- 声明的模板、起始稿和图片必须真实存在；缺失即失败，不静默降级。
+- 表格使用原生可编辑表格；图像保持纵横比完整放入，避免占位符裁切。
+- 编辑模式保留起始稿并记录目标字段 old→new；单独运行 build_deck 支持稀疏单页编辑。
+
+## 自动契约映射
+
+组装器支持嵌套 JSON Schema、对象映射和常见字段别名，包括 deck/presentation/pptx、pages/slides、evidence、rendering/render_record、previews、versions、diff、changes、logs、sources、status 等。
+
+未知字段不会被编造：
+
+1. 初次组装保留 null，写入 `contract_unresolved`，状态为 partial。
+2. 在 overrides JSON 中提供真实值或真实产物路径。
+3. 重跑组装器/流水线；已解决路径会从 unresolved 中移除，其余仍保留。
+
+示例：
+
+```json
+{"delivery": {"custom_audit_file": "page_audit.json"}}
 ```
-SKILL.md                      Skill 本体（触发条件/硬性规则/六阶段流程/异常处理）
-README.md                     本文件
-SUBMISSION.md                 提交说明（好任务/好作品/好效果）
-GITHUB_URL.txt                GitHub 公开链接
-resources/
-  init_case.py                读取 case.json -> 输入清单 + run.log + partial 超时保护底稿
-  build_deck.py               读 plan.json -> 生成/编辑 deck.pptx + manifest.json（编辑模式含逐页 diff）
-  render_verify.py            deck.pptx -> 同目录 deck.pdf + 逐页 PNG + render_manifest.json
-  verify_fidelity.py          论文/数据表文本 vs plan.json 的逐字证据校验
-  final_check.py              递归契约镜像 + PPTX/PDF/PNG 真实性 + 页数/证据/备注终检
-  plan_schema.md              plan.json / result.json 字段契约
-  examples/                   最小调用示例（示意，非正式案例结果）
+
+## 输出
+
+`/app/output` 至少包含：
+
+```text
+deck.pptx
+deck.pdf
+deck_v1.pptx
+render/page-01.png ...
+result.json
+page_audit.json
+case_inventory.json
+manifest.json
+fidelity_report.json
+render/render_manifest.json
+final_check.json
+pipeline_report.json
+change_log.json
+run.log
+figs/*.png
+figs/*.provenance.json
 ```
 
-依赖：Python 3.9+、`python-pptx`（本地实测 1.0.2）；渲染需 LibreOffice（`soffice`）与 Poppler（`pdftoppm`/`pdftotext`）。运行环境通常已提供这些工具；缺少 python-pptx 时执行 `python3 -m pip install python-pptx`。所有输入均来自案例文件，不依赖作者个人目录或手工操作。声明的模板、起始稿或图片不存在时会明确失败，不会静默换成自制模板或忽略缺图。
+result.json 同时保留案例原 output_contract 与标准字段。页级审计记录每页 claim、证据核验状态、图像来源和讲稿覆盖；quality metrics 提供页数、证据、数字失败、图表和渲染告警计数。
 
-## 3. 使用方法（以 Agent 为例）
+## 环境依赖
 
-1. `python3 /skills/weekly-skill/resources/init_case.py /input/case.json /app/output`，读取真实案例结构并建立 partial 超时保护底稿、输入清单和运行日志。
-2. 读 `/input/case.json`（案例任务、材料路径、听众/时长/页数、`output_contract`）与 `/input/task.md`。
-3. 解析论文：`pdftotext -layout paper.pdf paper.txt`；`pdftoppm -png -r 150 paper.pdf page`。
-4. 写 `plan.json`（页级：角色/标题/主张/要点/图/讲稿/证据）；生成模式页数等于约束页数，编辑模式只列目标页且 `slide_count` 为最终总页数。
-5. `python3 /skills/weekly-skill/resources/build_deck.py plan.json /app/output/deck.pptx`。
-6. `python3 /skills/weekly-skill/resources/render_verify.py /app/output/deck.pptx /app/output/render`。
-7. `python3 /skills/weekly-skill/resources/verify_fidelity.py paper.txt plan.json`（有数据表文本可追加其路径）。
-8. 用实际产物生成 `/app/output/result.json`（镜像 `output_contract` 全字段 + 标准字段），数字逐字复核。
-9. `python3 /skills/weekly-skill/resources/final_check.py /app/output/result.json /app/output /input/case.json`，全 pass 后交付；无法满足时保留 partial 并写清限制。
+- Python 3.9+
+- python-pptx
+- Pillow
+- Matplotlib（仅本地测试 fixtures 需要）
+- LibreOffice `soffice`：真实 PPTX→PDF
+- Poppler `pdftotext` / `pdftoppm`：论文解析、PDF 页数与 PNG 渲染
 
-## 4. 输入 / 输出
+本地 Windows 测试通过 wheel 提取目录提供 python-pptx/Pillow 等依赖。Harbor 运行环境应预装或用其已有工具满足上述依赖。
 
-- 输入：论文 PDF（必）、母版/布局模板 .pptx（可选）、起始演示稿 .pptx（可选，进入编辑模式）、数据表（可选）、约束（听众/时长/页数/语言）、输出契约。
-- 输出（`/app/output`）：`deck.pptx`（可编辑，claim/图注/原生表格均实际写入）、`deck.pdf` + `render/page-01.png` 等逐页预览、`figs/`（裁取的图）、`case_inventory.json`、`manifest.json`（含编辑模式逐页 diff）、`render_manifest.json`、`fidelity_report.json`、`final_check.json`、`result.json`、`run.log`、版本与 `change_log`。
+## 验证边界
 
-## 5. 适用场景与边界
+本地测试覆盖默认/模板/自定义占位符/起始稿编辑、稀疏单页编辑、Unicode、缺图/缺模板/缺备注/坏 JSON、证据造假、小样本量和科学计数法、真实 PDF 材料准备、裁切溯源、契约 overrides、端到端成功与失败、PDF→PNG 页序和递归终检。
 
-适用：从论文/材料生成新稿、按指令改写既有稿、插入论文图表、模板约束下的导出渲染，页数可被约束（约 6–30 页）。
-不适用：论文精读综述、科研绘图算法本身、学术写作润色、PPT 软件开发；无数据来源时不做重绘/占位替代真实结果。
+本地没有 LibreOffice，正向 PPTX→PDF 测试使用**测试专用 soffice 替身**，只证明流水线、日志、页序和终检接线正确，不证明真实 LibreOffice 的字体与版式质量。正式运行仍必须查看真实 PNG。测试替身不进入提交资源包。
 
-## 6. 限制与已知问题
-
-- 溢出检查是启发式（估算文本框高度），不替代对 PNG 预览的人工/多模态核对。
-- 扫描件需 OCR，且低置信段落应列入 `uncertainty`。
-- 模板的 layout 名称不标准时按启发式映射，必要时用相近 layout 并记录。
-- 重绘图表只支持"有数据表且明确允许"的情形；位图原图只能引用。
-
-## 7. 自查清单（提交/交付前）
-
-1. `result.json` 是合法 JSON，含 `case_id`，`output_contract` 每个字段都有值。
-2. 每页每个数字都能在 `paper.txt` 逐字找到。
-3. 图注/图表编号与论文一致；页数、页序符合约束。
-4. `/app/output` 齐备：deck.pptx、deck.pdf、preview PNG、result.json、figs/、版本与记录。
-5. 失败/不确定如实写入 `status`/`uncertainty`/`limitations`，不假装成功。
+公开仓库：https://github.com/mizu191/academic-slides-skill

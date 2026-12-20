@@ -18,17 +18,10 @@ import os
 import re
 import sys
 
-NUMBER_RE = re.compile(r"\d+(?:[.,]\d+)?(?:\s*(?:%|‰|mm|cm|µm|μm|nm|mg|µg|μg|kg|g|mL|µL|μL|L|s|ms|min|h|°C|℃|K|Hz|kHz|MHz|GHz|Pa|kPa|MPa|GPa|M|mM|µM|μM|nM|Da|kDa|eV|keV|MeV|GeV|×|x|±))?")
-# 只关心"更像精确值"的数字: 含小数点, 或 >= 3 位整数, 或带单位
+NUMBER_RE = re.compile(r"(?<![\w.])[-+±−]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:[eE][-+]?\d+)?(?:\s*(?:%|‰|mm|cm|µm|μm|nm|mg|µg|μg|kg|g|mL|µL|μL|L|s|ms|min|h|°C|℃|K|Hz|kHz|MHz|GHz|Pa|kPa|MPa|GPa|M|mM|µM|μM|nM|Da|kDa|eV|keV|MeV|GeV|×|x|±))?")
+# 页面与口播中的所有数字都需核验；章节号、图号、样本量同样不能编造。
 def _interesting_number(tok):
-    core = tok.strip()
-    if any(u in core for u in ("%", "‰", "mm", "cm", "µm", "μm", "nm", "mg", "µg", "μg", "kg", "mL", "µL", "μL", "°C", "℃", "Hz", "kHz", "MHz", "GHz", "Pa", "kPa", "MPa", "GPa", "M", "mM", "µM", "μM", "nM", "Da", "kDa", "eV", "keV", "MeV", "GeV", "±", "×", "x")):
-        return True
-    num = re.sub(r"[^\d.,]", "", core)
-    if "." in num or "," in num:
-        return True
-    digits = re.sub(r"\D", "", num)
-    return len(digits) >= 3
+    return bool(re.search(r"\d", tok))
 
 
 def _norm(s):
@@ -72,11 +65,12 @@ def main(argv):
             page_result["quotes"].append({"ref": ev.get("ref"), "found": found, "quote": q[:80]})
             if not found:
                 report["quote_failures"].append({"page": idx, "ref": ev.get("ref"), "quote": q[:80]})
-        visible_texts = [page.get("title", ""), page.get("claim", "")] + list(page.get("bullets", []) or [])
+        visible_texts = [page.get("title", ""), page.get("subtitle", ""), page.get("claim", ""),
+                         page.get("speaker_notes", "")] + list(page.get("bullets", []) or [])
         fig = page.get("figure") or {}
-        visible_texts.append(fig.get("caption", ""))
+        visible_texts.extend([fig.get("caption", ""), fig.get("label", "")])
         table = page.get("table") or {}
-        visible_texts.append(table.get("caption", ""))
+        visible_texts.extend([table.get("caption", ""), table.get("source", "")] + list(table.get("headers", []) or []))
         for row in table.get("rows", []) or []:
             visible_texts.extend(str(cell) for cell in row)
         for text in visible_texts:

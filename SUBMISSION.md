@@ -1,36 +1,60 @@
-# 学术 PPT 生成与编辑：academic-slides Skill
+# SUBMISSION
 
-## 好任务
+## Challenge
 
-科研人员几乎每隔一段时间就要把同一份研究材料"翻译"成幻灯片：组会、开题/中期、答辩、项目评审、基金申请。真正的难点不在把段落复制进页面，而在**取舍与重排**——哪些结果单独占一页、方法压到几条、图 3 和图 4 谁先出现、一页放几个要点听众才跟得上。
+- `ppt-6ad93034`（学术 PPT 生成与编辑）
+- Skill 名称：`academic-slides`
+- 安装位置：`/skills/weekly-skill`
+- 公开仓库：https://github.com/mizu191/academic-slides-skill
 
-现有 Agent 在这个场景里的失败高度集中且可检查：摘要/段落整段塞进文本框导致页面压满；关键数字从正文抄错或按印象取整，图注与图上标注对不上；图表放占位图或凭空生成的曲线；模板字体/配色/页脚被覆盖，改一页顺手改坏母版和后面所有页；导出 PDF 后字体被替换、文字溢出、图片被裁；多轮迭代后回不到上一版、说不清哪版是交付版。
+## 交付内容
 
-本作品选取的方向是**"学术页面生成 + 模板约束与导出渲染"的最小闭环**，并叠加贯穿全程的**页级证据映射**：从论文原文出发规划页序与页级主张，按给定母版/布局生成或编辑可编辑演示稿，为每页保留论文定位，导出并检查渲染。这个闭环真实、高频、可独立核验。
+本目录同时作为 `SKILL_DIR` 与 `OUTPUTS_DIR`。核心文件：
 
-## 好作品
+- `SKILL.md`：唯一行为入口，frontmatter 仅含 name/description。
+- `resources/run_pipeline.py`：完整交付主流水线。
+- `resources/prepare_materials.py`：真实 PDF 文本、逐页图像、图表候选索引和哈希。
+- `resources/init_case.py`：输入清单、契约底稿、日志与 partial 超时保护。
+- `resources/crop_asset.py`：原图裁切与 provenance。
+- `resources/build_deck.py`：PPTX 生成/编辑、原生表格、模板保留和 diff。
+- `resources/verify_fidelity.py`：证据短引与所有页面/口播数字校验。
+- `resources/render_verify.py`：真实 PDF/PNG 导出与渲染检查。
+- `resources/assemble_result.py`：自动证据映射、递归 output_contract 和 result.json 组装。
+- `resources/final_check.py`：PPTX 内容、备注、母版、契约和导出件终检。
+- `resources/plan_schema.md`、`resources/examples/`：通用接口说明与示意数据。
+- `README.md`、`VALIDATION.md`、`GITHUB_URL.txt`：用法、测试边界与仓库地址。
 
-交付物是一个可被 Agent 调用的 Skill（`SKILL.md` + 5 个脚本 + schema 与示例），核心方法是**"模型做理解与取舍，脚本做确定性渲染与校验"**：
+未提交缓存、虚拟环境、二进制、测试替身、正式案例或预提取答案。
 
-0. **超时保护与盘点**：`init_case.py` 仅用标准库读取真实 `case.json`，保存输入清单、`run.log` 和带契约字段的 partial 底稿，避免运行中断时无结构化交付。
-1. **读题与解析**：读 `case.json` 定约束与 `output_contract`；用 `pdftotext`/`pdftoppm` 解析论文全文与图表，记录每个关键数字的出处页/节。
-2. **页级规划**：产出中间产物 `plan.json`——每页定义叙事角色、标题（短标签）、一句话主张（claim）、≤5 条要点、图/表、可念出的口播讲稿、证据（原文逐字短引 + 页号），并按听众（导师/评审/同行）调整措辞。页数严格等于约束页数。
-3. **确定性渲染**：`build_deck.py` 打开母版模板复用其 layout/主题（只填内容、不改母版），或打开起始稿只改目标页并**逐字段记录 old→new 逐页 diff**；支持任意单页局部编辑、原生可编辑表格，claim 与图注实际写入 PPTX。声明的模板/起始稿/图片缺失即失败，不静默降级。
-4. **渲染校验**：`render_verify.py` 经 LibreOffice 转 PDF、`pdftoppm` 出逐页 PNG，统一连续页序与零填充文件名，检查页数一致、逐页文本、字体与溢出启发式；缺真实导出件返回非零。
-5. **逐字忠实**：`verify_fidelity.py` 对标题、claim、要点、图注、表格和证据短引做"原文子串"校验（含行尾连字符合并），支持额外数据表来源。
-6. **结构化交付**：`result.json` 镜像 `output_contract` 全字段，并含页级结构、证据映射、渲染与版本记录、逐页 `diff`、`run.log`、`change_log`、`uncertainty`/`limitations`。
-7. **提交前终检**：`final_check.py` 递归校验嵌套契约、PPTX/PDF/PNG 真实性、最终页数、证据覆盖与逐页备注，任一缺项即拦截。
+## 运行方式
 
-关键创新点：把"页序规划 + 模板槽位填充 + 图表数据绑定 + 局部编辑（含 diff）+ 导出校验 + 契约终检"固化成**可复跑的规则与脚本**，并把"证据可追溯"作为生成约束而非事后补记——每条要点都要能指回论文的图/表/章节/数据。
+```bash
+S=/skills/weekly-skill/resources
+python3 $S/init_case.py /input/case.json /app/output
+python3 $S/prepare_materials.py --case /input/case.json --work /app/work --log /app/output/run.log
+# 根据真实材料生成完整 /app/work/plan.json；需要时裁切论文原图。
+python3 $S/run_pipeline.py --case /input/case.json --plan /app/work/plan.json \
+  --paper-text /app/work/paper.txt --output /app/output
+```
 
-输入输出、适用条件、失败处理与自查清单见 `README.md` 第 4–7 节；完整字段契约见 `resources/plan_schema.md`。
+支持重复 `--source` 引入真实数据表文本，支持 `--overrides` 补充案例专有契约语义。
 
-## 好效果
+## 本轮结构性更新
 
-在相同的论文输入、相同模板、相同约束下，加载本 Skill 相比基础 Agent 的预期增益（以本 Skill 反制的六类失败为对照）：
+1. **端到端自动化**：一个 plan 驱动生成、校验、渲染、证据映射、契约镜像、版本、diff 和最终交付。
+2. **上游材料工具化**：直接处理真实 PDF，逐页文本与页面图像可定位，图表候选和来源哈希进入 manifest。
+3. **图像 provenance**：原图裁切记录源页、归一化/像素坐标与输入输出哈希，操作限定为 crop_only。
+4. **交付结果自动派生**：不再依赖模型手工复制 evidence_map、rendering、versions 和 contract 字段。
+5. **终检深入 PPTX**：逐页比对 plan/result 与实际 XML 文本、表格、图注和备注；模板 master/layout/theme 做字节比较。
+6. **科学忠实扩展**：页面、图注、表格及口播中的所有数字均校验，覆盖负号、小样本量、千分位和科学计数法。
+7. **诚实降级**：构建、证据、渲染、母版或契约失败均非零退出；保留可复核 partial，不伪造成功。
 
-- **质量增益**：一页一个主张、要点 ≤5，避免段落塞页；数字/图注逐字校验，减少抄错与按印象取整；原图优先、不做凭空生成，图注与出处对齐。
-- **效率增益**：页级 `plan.json` 一次性定稿页序与页角色，减少重排；`build_deck.py` 一次确定性成稿，减少返工页数与人工改稿量；`render_verify.py` 把"导出后逐页复查"自动化，减少导出复查轮次。
-- **可验证性**：`manifest.json`（页清单 + 编辑逐页 diff）、`render_manifest.json`（逐页渲染检查）、`fidelity_report.json`（逐字校验）、`final_check.json`（契约镜像与产物完整性终检）、`run.log`（运行日志）、版本与 `change_log` 共同支撑他人独立复核与复跑。
+## 测试状态
 
-以上为方法层面的对照说明；平台的"基础 Agent vs Skill Agent"在同案例同条件上的实际对比与白板由组织方统一生成，本作品不伪造测评分数、不提供隐藏测试。示意输入/输出见 `resources/examples/`（已标明为示例，非正式案例结果）。
+最终连续三轮结果及逐项要求矩阵见 `VALIDATION.md`。本地没有 LibreOffice，正向 PDF→PNG 管线使用测试专用替身验证接线与页序；该替身不在提交包中，也不作为真实字体/版式验证。正式运行必须查看真实渲染 PNG。
+
+## 环境与回滚
+
+依赖 Python 3.9+、python-pptx、Pillow、LibreOffice 和 Poppler；Matplotlib 只用于本地测试。脚本使用 Skill 相对资源路径，不依赖当前工作目录中的项目文件。
+
+有效历史基线：67.33 分版与 75 分版均已存档；本轮从 75 分版继续开发。GitHub 保留可回滚提交历史。

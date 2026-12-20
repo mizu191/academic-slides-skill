@@ -282,9 +282,12 @@ def _render_page(prs, page, blank):
         if title_ph is None:
             title_ph = _add_textbox(slide, Inches(0.5), Inches(0.3), prs.slide_width - Inches(1.0), Inches(0.8), "", 28, DARK, True)
         _set_text(title_ph, page.get("title", ""))
-        subtitle = page.get("subtitle") or (page.get("claim") if page.get("role") == "title" else None)
+        subtitle_parts = [page.get("subtitle"), page.get("claim")] if page.get("role") == "title" else [page.get("subtitle")]
+        subtitle = "\n".join(dict.fromkeys(str(v) for v in subtitle_parts if v))
         if subtitle:
-            _set_text(_find_ph(slide, [PP_PLACEHOLDER.SUBTITLE]), subtitle)
+            subtitle_ph = _find_ph(slide, [PP_PLACEHOLDER.SUBTITLE])
+            if not _set_text(subtitle_ph, subtitle):
+                _add_textbox(slide, Inches(0.8), Inches(2.7), prs.slide_width - Inches(1.6), Inches(1.1), subtitle, 19, GRAY)
         body_ph = _find_ph(slide, [PP_PLACEHOLDER.BODY, PP_PLACEHOLDER.OBJECT], idx=1)
         if not _set_content(body_ph, page.get("claim", ""), page.get("bullets", [])) and page.get("role") != "title":
             _add_textbox(slide, Inches(0.65), Inches(1.45), Inches(6.5), Inches(0.8), page.get("claim", ""), 19, ACCENT, True)
@@ -376,7 +379,7 @@ def validate_plan(plan):
     for i, page in enumerate(pages, 1):
         if not page.get("title"):
             errors.append("第 %d 页缺 title" % i)
-        if page.get("role") != "title" and not page.get("claim"):
+        if not page.get("claim"):
             errors.append("第 %d 页缺 claim" % i)
         if not page.get("speaker_notes"):
             errors.append("第 %d 页缺 speaker_notes" % i)
@@ -394,10 +397,30 @@ def validate_plan(plan):
                 errors.append("第 %d 页表格与图片不能同页；请拆页" % i)
             if not table.get("headers") or not table.get("rows"):
                 errors.append("第 %d 页 table 缺 headers/rows" % i)
+            elif any(not isinstance(row, list) or len(row) != len(table["headers"]) for row in table["rows"]):
+                errors.append("第 %d 页 table 每行单元格数必须与 headers 一致" % i)
+        if fig:
+            if not fig.get("path"):
+                errors.append("第 %d 页 figure 缺 path" % i)
+            if not fig.get("label") or not fig.get("caption"):
+                errors.append("第 %d 页 figure 缺 label/caption" % i)
+            if fig.get("kind") not in ("original_crop", "original_raster", "replotted", "table"):
+                errors.append("第 %d 页 figure kind 无效" % i)
+            if not isinstance(fig.get("paper_page"), int) or fig.get("paper_page") < 1:
+                errors.append("第 %d 页 figure.paper_page 必须是正整数" % i)
+            if fig.get("position", "right") not in ("right", "left", "full"):
+                errors.append("第 %d 页 figure.position 无效" % i)
         if fig.get("path") and not os.path.isfile(fig["path"]):
             errors.append("第 %d 页图片不存在: %s" % (i, fig["path"]))
         if page.get("role") not in ("title", "references", "agenda", "outline") and not page.get("evidence"):
             errors.append("第 %d 页缺 evidence" % i)
+        for ev in page.get("evidence", []) or []:
+            if ev.get("type") not in ("section", "figure", "table", "data", "equation", "supplement"):
+                errors.append("第 %d 页 evidence type 无效: %s" % (i, ev.get("type")))
+            if not ev.get("ref") or not ev.get("quote") or len(str(ev.get("quote")).strip()) < 4:
+                errors.append("第 %d 页 evidence 需要非空 ref 与至少 4 字符的逐字 quote" % i)
+            if not isinstance(ev.get("paper_page"), int) or ev.get("paper_page") < 1:
+                errors.append("第 %d 页 evidence.paper_page 必须是正整数" % i)
     return errors
 
 
