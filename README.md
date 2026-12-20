@@ -23,31 +23,33 @@ README.md                     本文件
 SUBMISSION.md                 提交说明（好任务/好作品/好效果）
 GITHUB_URL.txt                GitHub 公开链接
 resources/
+  init_case.py                读取 case.json -> 输入清单 + run.log + partial 超时保护底稿
   build_deck.py               读 plan.json -> 生成/编辑 deck.pptx + manifest.json（编辑模式含逐页 diff）
-  render_verify.py            deck.pptx -> deck.pdf + page-*.png + render_manifest.json
-  verify_fidelity.py          paper.txt vs plan.json 的逐字证据校验
-  final_check.py              提交前终检：result.json 契约镜像 + 产物完整性
+  render_verify.py            deck.pptx -> 同目录 deck.pdf + 逐页 PNG + render_manifest.json
+  verify_fidelity.py          论文/数据表文本 vs plan.json 的逐字证据校验
+  final_check.py              递归契约镜像 + PPTX/PDF/PNG 真实性 + 页数/证据/备注终检
   plan_schema.md              plan.json / result.json 字段契约
   examples/                   最小调用示例（示意，非正式案例结果）
 ```
 
-依赖：`python-pptx`；渲染需 LibreOffice（`soffice`）与 Poppler（`pdftoppm`/`pdftotext`）。运行环境通常已提供（题目资源的 `office-renderer`、`pdf-render-tool`、`pdf-text-tool`、`scientific-python`）。缺失时：`pip install python-pptx`；渲染失败降级到 latex-compiler 或浏览器自动化截图。
+依赖：Python 3.9+、`python-pptx`（本地实测 1.0.2）；渲染需 LibreOffice（`soffice`）与 Poppler（`pdftoppm`/`pdftotext`）。运行环境通常已提供这些工具；缺少 python-pptx 时执行 `python3 -m pip install python-pptx`。所有输入均来自案例文件，不依赖作者个人目录或手工操作。声明的模板、起始稿或图片不存在时会明确失败，不会静默换成自制模板或忽略缺图。
 
 ## 3. 使用方法（以 Agent 为例）
 
-1. 读 `/input/case.json`（案例任务、材料路径、听众/时长/页数、`output_contract`）与 `/input/task.md`。
-2. 解析论文：`pdftotext -layout paper.pdf paper.txt`；`pdftoppm -png -r 150 paper.pdf page`。
-3. 写 `plan.json`（页级：角色/标题/主张/要点/图/讲稿/证据），页数等于约束页数。
-4. `python3 resources/build_deck.py plan.json /app/output/deck.pptx`。
-5. `python3 resources/render_verify.py /app/output/deck.pptx /app/output/render`。
-6. `python3 resources/verify_fidelity.py paper.txt plan.json`。
-7. 生成 `/app/output/result.json`（镜像 `output_contract` 全字段 + 标准字段），数字逐字复核。
-8. `python3 resources/final_check.py /app/output/result.json /app/output /input/case.json`，全 pass 后交付。
+1. `python3 /skills/weekly-skill/resources/init_case.py /input/case.json /app/output`，读取真实案例结构并建立 partial 超时保护底稿、输入清单和运行日志。
+2. 读 `/input/case.json`（案例任务、材料路径、听众/时长/页数、`output_contract`）与 `/input/task.md`。
+3. 解析论文：`pdftotext -layout paper.pdf paper.txt`；`pdftoppm -png -r 150 paper.pdf page`。
+4. 写 `plan.json`（页级：角色/标题/主张/要点/图/讲稿/证据）；生成模式页数等于约束页数，编辑模式只列目标页且 `slide_count` 为最终总页数。
+5. `python3 /skills/weekly-skill/resources/build_deck.py plan.json /app/output/deck.pptx`。
+6. `python3 /skills/weekly-skill/resources/render_verify.py /app/output/deck.pptx /app/output/render`。
+7. `python3 /skills/weekly-skill/resources/verify_fidelity.py paper.txt plan.json`（有数据表文本可追加其路径）。
+8. 用实际产物生成 `/app/output/result.json`（镜像 `output_contract` 全字段 + 标准字段），数字逐字复核。
+9. `python3 /skills/weekly-skill/resources/final_check.py /app/output/result.json /app/output /input/case.json`，全 pass 后交付；无法满足时保留 partial 并写清限制。
 
 ## 4. 输入 / 输出
 
 - 输入：论文 PDF（必）、母版/布局模板 .pptx（可选）、起始演示稿 .pptx（可选，进入编辑模式）、数据表（可选）、约束（听众/时长/页数/语言）、输出契约。
-- 输出（`/app/output`）：`deck.pptx`（可编辑）、`deck.pdf` + `render/page-*.png`（渲染预览）、`figs/`（裁取的图）、`manifest.json`（含编辑模式逐页 diff）、`render_manifest.json`、`fidelity_report.json`、`final_check.json`、`result.json`、`run.log`、版本与 `change_log`。
+- 输出（`/app/output`）：`deck.pptx`（可编辑，claim/图注/原生表格均实际写入）、`deck.pdf` + `render/page-01.png` 等逐页预览、`figs/`（裁取的图）、`case_inventory.json`、`manifest.json`（含编辑模式逐页 diff）、`render_manifest.json`、`fidelity_report.json`、`final_check.json`、`result.json`、`run.log`、版本与 `change_log`。
 
 ## 5. 适用场景与边界
 

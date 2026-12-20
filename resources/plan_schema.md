@@ -14,7 +14,7 @@
 | `title` | string | 是 | 演示稿总标题 |
 | `audience` | string | 是 | 听众（导师/评审/同行…） |
 | `minutes` | number | 否 | 预计时长（分钟） |
-| `slide_count` | number | 是 | 目标页数（与约束一致） |
+| `slide_count` | number | 是 | 最终总页数（与案例约束一致）；编辑模式不是修改页数 |
 | `language` | string | 是 | 成稿语言，如 `zh` / `en` |
 | `deck` | list[page] | 是 | 每页定义，见下 |
 
@@ -22,14 +22,14 @@ page 对象字段：
 
 | 字段 | 类型 | 必填 | 说明 |
 |---|---|---|---|
-| `index` | int | 是 | 1 起，页序 |
+| `index` | int | 是 | 生成模式从 1 连续递增；编辑模式只列目标页，允许递增且不重复的任意正整数 |
 | `role` | string | 是 | 叙事角色，取值见 SKILL.md 第 5 节 |
 | `title` | string | 是 | 页标题（短） |
 | `claim` | string | 是 | 一句话页级主张（讲稿骨架） |
 | `bullets` | list[string] | 否 | 要点，≤5 条，每条 ≤90 字符 |
 | `subtitle` | string | 否 | 封面/章节页副题 |
 | `figure` | object | 否 | `{"path","caption","label","kind","paper_page","width_in","position"}`；`kind` ∈ `original_crop/replotted/table`；`position` ∈ `right/left/full` |
-| `table` | object | 否 | `{"headers":[..],"rows":[[..]],"caption":"..","source":"Table N"}` |
+| `table` | object | 否 | `{"headers":[..],"rows":[[..]],"caption":"..","source":"Table N"}`；生成原生可编辑表格，表格页不得同时有 bullets 或 figure，过多则拆页 |
 | `speaker_notes` | string | 是 | 讲稿，含证据定位 |
 | `evidence` | list[object] | 是 | 见下，至少一条（封面可空） |
 
@@ -42,7 +42,7 @@ evidence 对象字段：
 | `quote` | string | 是 | 原文逐字短引（数字/论断的出处），供逐字校验 |
 | `paper_page` | int | 是 | 论文页码（渲染 PDF 的物理页） |
 
-约束：`len(deck) == slide_count`；`quote` 必须能在 `paper.txt` 中逐字匹配（见 verify_fidelity.py）。
+约束：生成模式 `len(deck) == slide_count`；编辑模式 `slide_count` 等于修改后的最终总页数。声明的模板/起始稿/图片必须真实存在；非封面等导航页必须有证据、讲稿与 claim。`quote` 必须能在 `paper.txt` 或额外提供的数据表文本中逐字匹配（见 verify_fidelity.py）。
 
 ## 2. result.json（最终交付，模型产出）
 

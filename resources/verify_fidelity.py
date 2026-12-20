@@ -2,11 +2,11 @@
 """verify_fidelity.py -- 校验幻灯片内容与论文原文的逐字一致性。
 
 用法:
-    python3 verify_fidelity.py <paper.txt> <plan.json> [fidelity_report.json]
+    python3 verify_fidelity.py <paper.txt> <plan.json> [fidelity_report.json] [extra_source.txt ...]
 
 检查项:
-  1. 每页 evidence[].quote 经空白归一化后, 是否为 paper.txt 的子串(逐字)。
-  2. 每页 bullets 中的关键数字(含小数/长整数/带单位)是否能在 paper.txt 中找到。
+  1. 每页 evidence[].quote 经空白归一化后, 是否为全部给定来源文本之一的子串(逐字)。
+  2. 标题、claim、要点、图注和表格中的关键数字是否能在来源文本中找到。
 
 输出: 报告 JSON (默认 <plan 同目录>/fidelity_report.json)。退出码 0=已产出报告(含告警),
       非 0=输入不可读。
@@ -46,8 +46,12 @@ def main(argv):
     paper_path, plan_path = argv[1], argv[2]
     out_path = argv[3] if len(argv) > 3 else os.path.join(os.path.dirname(os.path.abspath(plan_path)), "fidelity_report.json")
     try:
-        with open(paper_path, "r", encoding="utf-8", errors="replace") as f:
-            paper = _norm(f.read())
+        source_paths = [paper_path] + argv[4:]
+        paper = ""
+        for source_path in source_paths:
+            with open(source_path, "r", encoding="utf-8", errors="replace") as f:
+                paper += "\n" + f.read()
+        paper = _norm(paper)
     except Exception as e:
         print("ERROR: 无法读 paper.txt: %s" % e, file=sys.stderr)
         return 2
@@ -68,12 +72,19 @@ def main(argv):
             page_result["quotes"].append({"ref": ev.get("ref"), "found": found, "quote": q[:80]})
             if not found:
                 report["quote_failures"].append({"page": idx, "ref": ev.get("ref"), "quote": q[:80]})
-        for b in page.get("bullets", []) or []:
-            for m in NUMBER_RE.finditer(b):
+        visible_texts = [page.get("title", ""), page.get("claim", "")] + list(page.get("bullets", []) or [])
+        fig = page.get("figure") or {}
+        visible_texts.append(fig.get("caption", ""))
+        table = page.get("table") or {}
+        visible_texts.append(table.get("caption", ""))
+        for row in table.get("rows", []) or []:
+            visible_texts.extend(str(cell) for cell in row)
+        for text in visible_texts:
+            for m in NUMBER_RE.finditer(str(text)):
                 tok = m.group(0)
                 if _interesting_number(tok) and _norm(tok) not in paper:
                     page_result["numbers"].append(tok)
-                    report["number_failures"].append({"page": idx, "number": tok, "bullet": b[:80]})
+                    report["number_failures"].append({"page": idx, "number": tok, "text": str(text)[:120]})
         report["pages"].append(page_result)
 
     report["ok"] = True

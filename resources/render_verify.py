@@ -10,8 +10,8 @@
   3. 检查: PDF 页数 == PPTX 页数; 每页标题是否进入 PDF 文本层;
            字体是否可用(fc-list); 文本框溢出启发式; 图片裁切启发式。
 
-输出: <out_dir>/render_manifest.json (checks + previews 清单)。渲染失败会降级并记录,
-     不阻断后续步骤; 退出码 0 表示流程已记录(含告警), 非 0 表示连 manifest 都写不出。
+输出: <out_dir>/render_manifest.json (checks + previews 清单)。渲染失败会记录并退出 1，
+     防止把缺失或旧版 PDF/PNG 误报为成功；PDF 固定写到 deck.pptx 同目录。
 """
 import json
 import os
@@ -77,7 +77,8 @@ def main(argv):
     out_dir = argv[2] if len(argv) > 2 else os.path.join(os.path.dirname(os.path.abspath(deck)), "render")
     os.makedirs(out_dir, exist_ok=True)
     base = os.path.splitext(os.path.basename(deck))[0]
-    pdf_path = os.path.join(out_dir, base + ".pdf")
+    # PDF 与 deck.pptx 同级（通常 /app/output/deck.pdf），PNG 在 render/ 下。
+    pdf_path = os.path.join(os.path.dirname(os.path.abspath(deck)), base + ".pdf")
 
     manifest = {"ok": False, "deck": deck, "pdf": pdf_path, "previews": [], "checks": [], "errors": []}
 
@@ -115,10 +116,16 @@ def main(argv):
     else:
         manifest["errors"].append("deck 不存在或 python-pptx 不可用")
 
-    # 1) 转 PDF
+    # 1) 转 PDF；先移除本脚本上次生成的旧 PDF，避免把旧件误报为本次成功。
+    if os.path.isfile(pdf_path):
+        try:
+            os.remove(pdf_path)
+        except OSError as exc:
+            manifest["errors"].append("无法替换旧 PDF: %s" % exc)
     soffice = _soffice_bin()
+    pdf_out_dir = os.path.dirname(pdf_path)
     if soffice:
-        rc, out = _run([soffice, "--headless", "--convert-to", "pdf", "--outdir", out_dir, deck])
+        rc, out = _run([soffice, "--headless", "--convert-to", "pdf", "--outdir", pdf_out_dir, deck])
         if rc != 0 or not os.path.exists(pdf_path):
             manifest["errors"].append("soffice 转 PDF 失败(rc=%d): %s" % (rc, out[-500:]))
     else:
@@ -128,9 +135,27 @@ def main(argv):
     pdftoppm = _pdftoppm_bin()
     png_count = 0
     if pdftoppm and os.path.exists(pdf_path):
+        # 只清理本脚本管理的逐页预览，避免旧 PDF 的多余页面混入本次结果。
+        for old_name in os.listdir(out_dir):
+            if re.fullmatch(r"page-\d+\.png", old_name):
+                try:
+                    os.remove(os.path.join(out_dir, old_name))
+                except OSError:
+                    pass
         prefix = os.path.join(out_dir, "page")
         rc, out = _run([pdftoppm, "-png", "-r", "150", pdf_path, prefix])
-        pngs = sorted([f for f in os.listdir(out_dir) if re.match(r"page-\d+\.png", f)])
+        raw = []
+        for name in os.listdir(out_dir):
+            match = re.fullmatch(r"page-(\d+)\.png", name)
+            if match:
+                raw.append((int(match.group(1)), os.path.join(out_dir, name)))
+        pngs = []
+        for seq, (_, old_path) in enumerate(sorted(raw), 1):
+            new_name = "page-%02d.png" % seq
+            new_path = os.path.join(out_dir, new_name)
+            if old_path != new_path:
+                os.replace(old_path, new_path)
+            pngs.append(new_name)
         png_count = len(pngs)
         manifest["previews"] = [os.path.join("render", f) if os.path.basename(out_dir) == "render" else os.path.join(os.path.basename(out_dir), f) for f in pngs]
         if rc != 0:
@@ -142,26 +167,33 @@ def main(argv):
     if slide_count is not None and png_count > 0:
         manifest["checks"].append({"check": "page_count", "status": "ok" if png_count == slide_count else "warn",
                                    "detail": "ppt=%d pdf/png=%d" % (slide_count, png_count)})
-    if titles and os.path.exists(pdf_path) and pdftoppm:
+    if titles and os.path.exists(pdf_path) and shutil.which("pdftotext"):
         try:
-            pdf_text = _run(["pdftotext", "-layout", pdf_path, "-"])[1]
-            missing = [t for t in titles if t and t not in _norm(pdf_text)]
+            missing = []
+            for page_no, title in enumerate(titles, 1):
+                if not title:
+                    continue
+                rc, page_text = _run(["pdftotext", "-f", str(page_no), "-l", str(page_no), "-layout", pdf_path, "-"])
+                if rc != 0 or title not in _norm(page_text):
+                    missing.append(page_no)
             manifest["checks"].append({"check": "text_presence", "status": "ok" if not missing else "warn",
-                                       "detail": "PDF 文本层缺失的页标题数=%d" % len(missing)})
+                                       "detail": "PDF 对应页文本层缺失标题的页码=%s" % missing})
         except Exception as e:
             manifest["errors"].append("pdftotext 检查失败: %s" % e)
 
     # 字体可用性
     if fonts_used:
-        avail = ""
-        fc = shutil.which("fc-list")
-        if fc:
-            avail = _run([fc], timeout=60)[1]
-        missing_fonts = [f for f in fonts_used if avail and f not in avail]
         manifest["fonts_used"] = fonts_used
-        manifest["missing_fonts"] = missing_fonts
-        manifest["checks"].append({"check": "font", "status": "ok" if not missing_fonts else "warn",
-                                   "detail": "缺失字体=%s" % (missing_fonts or "无")})
+        fc = shutil.which("fc-list")
+        if not fc:
+            manifest["missing_fonts"] = []
+            manifest["checks"].append({"check": "font", "status": "warn", "detail": "fc-list 不可用，字体替换需人工核对"})
+        else:
+            avail = _run([fc], timeout=60)[1]
+            missing_fonts = [f for f in fonts_used if f not in avail]
+            manifest["missing_fonts"] = missing_fonts
+            manifest["checks"].append({"check": "font", "status": "ok" if not missing_fonts else "warn",
+                                       "detail": "缺失字体=%s" % (missing_fonts or "无")})
 
     # 溢出启发式(非权威): 估算文本框所需高度 vs 占位框高度
     if HAS_PPTX and os.path.exists(deck):
@@ -202,7 +234,8 @@ def main(argv):
         except Exception as e:
             manifest["errors"].append("溢出检查失败: %s" % e)
 
-    manifest["ok"] = True
+    render_ok = os.path.isfile(pdf_path) and slide_count is not None and png_count == slide_count and slide_count > 0
+    manifest["ok"] = render_ok
     manifest["slide_count"] = slide_count
     manifest["preview_count"] = png_count
     try:
@@ -211,10 +244,10 @@ def main(argv):
     except Exception as e:
         print("ERROR: 无法写 render_manifest.json: %s" % e, file=sys.stderr)
         return 1
-    print(json.dumps({"ok": True, "pdf": pdf_path, "preview_count": png_count,
-                      "warnings": [c for c in manifest["checks"] if c["status"] != "ok"]},
-                     ensure_ascii=False))
-    return 0
+    print(json.dumps({"ok": render_ok, "pdf": pdf_path, "preview_count": png_count,
+                      "warnings": [c for c in manifest["checks"] if c["status"] != "ok"],
+                      "errors": manifest["errors"]}, ensure_ascii=False))
+    return 0 if render_ok else 1
 
 
 if __name__ == "__main__":

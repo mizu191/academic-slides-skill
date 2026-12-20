@@ -1,19 +1,10 @@
 #!/usr/bin/env python3
-"""build_deck.py -- 从 plan.json 生成/编辑可编辑学术演示稿 (PPTX)。
+"""build_deck.py -- 从 plan.json 生成/局部编辑可编辑学术演示稿。
 
-用法:
-    python3 build_deck.py <plan.json> [output.pptx]
+用法: python3 build_deck.py <plan.json> [output.pptx]
 
-行为:
-  * plan.json 含 starting_deck_pptx -> 编辑模式: 打开起始稿, 只改 plan 指定的页。
-  * plan.json 含 template_pptx      -> 生成模式: 打开模板, 复用 layout/主题, 只填内容。
-  * 两者皆无                        -> 内置简洁学术风(16:9 白底 深灰正文 单强调色)。
-
-输出:
-  * 目标 PPTX (默认 deck.pptx)
-  * 同目录 manifest.json (每页 index/role/title/claim/要点数/图/备注/证据条数)
-
-依赖: python-pptx。失败以非零退出码退出, 错误写入 stderr 与 manifest.json。
+输入契约见 plan_schema.md。声明的模板、起始稿或图片缺失、页数/页码/要点数不合法时
+以非零退出并写 manifest.json，不静默降级、不伪造完整结果。编辑模式只改指定页并记录 diff。
 """
 import json
 import os
@@ -22,134 +13,53 @@ import traceback
 
 try:
     from pptx import Presentation
-    from pptx.util import Inches, Pt, Emu
+    from pptx.util import Inches, Pt
     from pptx.dml.color import RGBColor
-    from pptx.enum.text import PP_ALIGN
+    from pptx.enum.text import PP_ALIGN, MSO_AUTO_SIZE
     from pptx.enum.shapes import PP_PLACEHOLDER, MSO_SHAPE
     HAS_PPTX = True
-except Exception as e:  # pragma: no cover
+except Exception as exc:
     HAS_PPTX = False
-    PPTX_IMPORT_ERR = str(e)
+    PPTX_IMPORT_ERR = str(exc)
 
 ACCENT = RGBColor(0x1F, 0x4E, 0x79)
 DARK = RGBColor(0x22, 0x22, 0x22)
 GREY = RGBColor(0x59, 0x59, 0x59)
 WHITE = RGBColor(0xFF, 0xFF, 0xFF)
-
 ROLE_LAYOUT_NAMES = {
-    "title": ["title slide", "title"],
-    "section": ["section header", "section"],
-    "two_content": ["two content", "comparison", "content with caption"],
+    "title": ["title slide"], "section": ["section header"],
+    "two_content": ["two content", "content with caption", "comparison"],
     "content": ["title and content", "title & content"],
-    "title_only": ["title only"],
-    "blank": ["blank"],
+    "title_only": ["title only"], "blank": ["blank"],
 }
 FALLBACK_LAYOUT_IDX = {"title": 0, "content": 1, "section": 2, "two_content": 3, "title_only": 5, "blank": 6}
 
 
 def _nslides(prs):
-    """稳健获取幻灯片数: 兼容 python-pptx 不同版本的内部结构。"""
-    try:
-        return len(prs.slides)
-    except Exception:
-        try:
-            return len(prs.slides._sldIdLst)
-        except Exception:
-            return len(list(prs.slides))
+    return len(prs.slides._sldIdLst)
 
 
-def _ph_type(sh):
+def _ph_type(shape):
     try:
-        return sh.placeholder_format.type
+        return shape.placeholder_format.type
     except Exception:
         return None
 
 
-def _ph_idx(sh):
+def _ph_idx(shape):
     try:
-        return sh.placeholder_format.idx
+        return shape.placeholder_format.idx
     except Exception:
         return -1
 
 
 def _find_ph(slide, types, idx=None):
-    for sh in slide.shapes:
-        if not getattr(sh, "is_placeholder", False):
+    for shape in slide.shapes:
+        if not getattr(shape, "is_placeholder", False):
             continue
-        if _ph_type(sh) in types or (idx is not None and _ph_idx(sh) == idx):
-            return sh
+        if _ph_type(shape) in types or (idx is not None and _ph_idx(shape) == idx):
+            return shape
     return None
-
-
-def find_layout(prs, role, has_figure):
-    if role == "title":
-        kind = "title"
-    elif role == "section":
-        kind = "section"
-    elif has_figure:
-        kind = "two_content"
-    else:
-        kind = "content"
-    names = ROLE_LAYOUT_NAMES.get(kind, ROLE_LAYOUT_NAMES["content"])
-    for layout in prs.slide_layouts:
-        if any(n in (layout.name or "").lower() for n in names):
-            return layout
-    idx = FALLBACK_LAYOUT_IDX.get(kind, 1)
-    if idx < len(prs.slide_layouts):
-        return prs.slide_layouts[idx]
-    return prs.slide_layouts[0]
-
-
-def _set_text(shape, text):
-    if shape is None or text is None:
-        return False
-    tf = shape.text_frame
-    tf.clear()
-    tf.word_wrap = True
-    for i, line in enumerate(text.split("\n")):
-        p = tf.paragraphs[0] if i == 0 else tf.add_paragraph()
-        p.text = line
-        p.level = 0
-    return True
-
-
-def _set_bullets(shape, bullets):
-    if shape is None:
-        return False
-    tf = shape.text_frame
-    tf.clear()
-    tf.word_wrap = True
-    for i, b in enumerate(bullets or []):
-        p = tf.paragraphs[0] if i == 0 else tf.add_paragraph()
-        p.text = b
-        p.level = 0
-    return True
-
-
-def _add_picture(slide, prs, path, position="right", width_in=4.6):
-    if not path or not os.path.exists(path):
-        return False
-    try:
-        if position == "full":
-            slide.shapes.add_picture(path, Inches(0.5), Inches(1.5), width=Inches(width_in))
-        elif position == "left":
-            slide.shapes.add_picture(path, Inches(0.5), Inches(1.6), width=Inches(width_in))
-        else:
-            left = prs.slide_width - Inches(width_in) - Inches(0.5)
-            slide.shapes.add_picture(path, left, Inches(1.6), width=Inches(width_in))
-        return True
-    except Exception:
-        return False
-
-
-def _set_notes(slide, notes):
-    try:
-        if notes:
-            slide.notes_slide.notes_text_frame.text = notes
-            return True
-    except Exception:
-        pass
-    return False
 
 
 def _shape_text(shape):
@@ -166,6 +76,148 @@ def _notes_text(slide):
         return ""
 
 
+def find_layout(prs, role, has_figure):
+    kind = "title" if role == "title" else "section" if role == "section" else "two_content" if has_figure else "content"
+    for layout in prs.slide_layouts:
+        if any(name in (layout.name or "").lower() for name in ROLE_LAYOUT_NAMES[kind]):
+            return layout
+    idx = FALLBACK_LAYOUT_IDX[kind]
+    return prs.slide_layouts[idx if idx < len(prs.slide_layouts) else 0]
+
+
+def _set_text(shape, text):
+    if shape is None or text is None:
+        return False
+    tf = shape.text_frame
+    tf.clear()
+    tf.word_wrap = True
+    for i, line in enumerate(str(text).split("\n")):
+        paragraph = tf.paragraphs[0] if i == 0 else tf.add_paragraph()
+        paragraph.text = line
+        paragraph.level = 0
+    return True
+
+
+def _set_content(shape, claim, bullets):
+    """主张与证据要点都进入正文占位符，避免主张只存在于 JSON。"""
+    if shape is None:
+        return False
+    tf = shape.text_frame
+    tf.clear()
+    tf.word_wrap = True
+    entries = ([claim] if claim else []) + list(bullets or [])
+    for i, text in enumerate(entries):
+        paragraph = tf.paragraphs[0] if i == 0 else tf.add_paragraph()
+        paragraph.text = text
+        paragraph.level = 0
+        if i == 0 and claim:
+            paragraph.space_after = Pt(10)
+            for run in paragraph.runs:
+                run.font.bold = True
+                run.font.color.rgb = ACCENT
+    return True
+
+
+def _add_textbox(slide, left, top, width, height, text, size, color, bold=False, align=None):
+    box = slide.shapes.add_textbox(left, top, width, height)
+    tf = box.text_frame
+    tf.clear()
+    tf.word_wrap = True
+    tf.auto_size = MSO_AUTO_SIZE.NONE
+    p = tf.paragraphs[0]
+    p.text = text or ""
+    if align is not None:
+        p.alignment = align
+    for run in p.runs:
+        run.font.size = Pt(size)
+        run.font.bold = bold
+        run.font.color.rgb = color
+    return box
+
+
+def _add_picture(slide, prs, path, position="right", width_in=4.6):
+    """保持纵横比并限制在页面内；返回图片 shape 或 None。"""
+    if not path or not os.path.isfile(path):
+        return None
+    width_in = max(1.0, min(float(width_in or 4.6), 11.8))
+    margin = Inches(0.45)
+    if position == "full":
+        left, top = margin, Inches(1.55)
+        max_w, max_h = prs.slide_width - 2 * margin, prs.slide_height - Inches(2.45)
+    elif position == "left":
+        left, top = margin, Inches(1.75)
+        max_w, max_h = Inches(width_in), prs.slide_height - Inches(2.75)
+    else:
+        left, top = prs.slide_width - Inches(width_in) - margin, Inches(1.75)
+        max_w, max_h = Inches(width_in), prs.slide_height - Inches(2.75)
+    pic = slide.shapes.add_picture(path, left, top, width=max_w)
+    if pic.height > max_h:
+        slide.shapes._spTree.remove(pic._element)
+        pic = slide.shapes.add_picture(path, left, top, height=max_h)
+    if pic.left + pic.width > prs.slide_width - margin:
+        pic.left = prs.slide_width - margin - pic.width
+    return pic
+
+
+def _add_picture_contain(slide, path, left, top, width, height):
+    """在指定槽位内完整显示图片，不使用会裁切图片的 insert_picture。"""
+    from PIL import Image
+    with Image.open(path) as image:
+        ratio = image.width / float(image.height)
+    if ratio >= width / float(height):
+        pic_w, pic_h = width, int(width / ratio)
+    else:
+        pic_w, pic_h = int(height * ratio), height
+    return slide.shapes.add_picture(path, left + int((width - pic_w) / 2),
+                                    top + int((height - pic_h) / 2), width=pic_w, height=pic_h)
+
+
+def _add_caption(slide, prs, pic, caption):
+    if not caption or pic is None:
+        return None
+    height = Inches(0.65)
+    top = min(pic.top + pic.height + Inches(0.08), prs.slide_height - height - Inches(0.2))
+    return _add_textbox(slide, pic.left, top, pic.width, height, caption, 11, GREY)
+
+
+def _add_table(slide, prs, spec, left=None, top=None, width=None, height=None):
+    headers = [str(x) for x in spec.get("headers", [])]
+    rows = [[str(x) for x in row] for row in spec.get("rows", [])]
+    if not headers or not rows or any(len(row) != len(headers) for row in rows):
+        raise ValueError("table 需要非空 headers，且每行单元格数与表头一致")
+    left = left if left is not None else Inches(0.65)
+    top = top if top is not None else Inches(1.75)
+    width = width if width is not None else prs.slide_width - Inches(1.3)
+    height = height if height is not None else Inches(4.6)
+    shape = slide.shapes.add_table(len(rows) + 1, len(headers), left, top, width, height)
+    table = shape.table
+    font_size = max(10, min(16, int(48 / max(1, len(rows) ** 0.5))))
+    for r, values in enumerate([headers] + rows):
+        for c, value in enumerate(values):
+            cell = table.cell(r, c)
+            cell.text = value
+            cell.margin_left = cell.margin_right = Inches(0.05)
+            for p in cell.text_frame.paragraphs:
+                for run in p.runs:
+                    run.font.size = Pt(font_size)
+                    run.font.bold = r == 0
+                    run.font.color.rgb = WHITE if r == 0 else DARK
+            if r == 0:
+                cell.fill.solid(); cell.fill.fore_color.rgb = ACCENT
+    caption = spec.get("caption") or spec.get("source")
+    if caption:
+        _add_textbox(slide, left, min(top + height + Inches(0.06), prs.slide_height - Inches(0.65)),
+                     width, Inches(0.55), caption, 11, GREY)
+    return shape
+
+
+def _set_notes(slide, notes):
+    if not notes:
+        return False
+    slide.notes_slide.notes_text_frame.text = notes
+    return True
+
+
 def _blank_presentation():
     prs = Presentation()
     prs.slide_width = Inches(13.333)
@@ -174,249 +226,231 @@ def _blank_presentation():
 
 
 def _add_default_bg(slide, prs):
-    sh = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, 0, 0, prs.slide_width, prs.slide_height)
-    sh.fill.solid()
-    sh.fill.fore_color.rgb = WHITE
-    sh.line.fill.background()
-    sh.left = 0
-    sh.top = 0
-    # 把背景矩形移到最底层
-    sp = sh._element
-    sp.getparent().remove(sp)
-    slide.shapes._spTree.insert(2, sp)
-    return sh
+    shape = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, 0, 0, prs.slide_width, prs.slide_height)
+    shape.fill.solid()
+    shape.fill.fore_color.rgb = WHITE
+    shape.line.fill.background()
+    element = shape._element
+    element.getparent().remove(element)
+    slide.shapes._spTree.insert(2, element)
 
 
 def _default_title_slide(prs, page):
     slide = prs.slides.add_slide(prs.slide_layouts[6])
     _add_default_bg(slide, prs)
-    tb = slide.shapes.add_textbox(Inches(0.8), Inches(2.4), Inches(11.7), Inches(1.6))
-    tf = tb.text_frame
-    tf.word_wrap = True
-    p = tf.paragraphs[0]
-    p.text = page.get("title", "")
-    p.alignment = PP_ALIGN.CENTER
-    for r in p.runs:
-        r.font.size = Pt(40)
-        r.font.bold = True
-        r.font.color.rgb = ACCENT
-    if page.get("subtitle"):
-        sb = slide.shapes.add_textbox(Inches(0.8), Inches(4.0), Inches(11.7), Inches(1.0))
-        stf = sb.text_frame
-        stf.word_wrap = True
-        sp = stf.paragraphs[0]
-        sp.text = page["subtitle"]
-        sp.alignment = PP_ALIGN.CENTER
-        for r in sp.runs:
-            r.font.size = Pt(20)
-            r.font.color.rgb = GREY
+    _add_textbox(slide, Inches(0.8), Inches(2.0), Inches(11.7), Inches(1.4), page.get("title", ""), 38, ACCENT, True, PP_ALIGN.CENTER)
+    subtitle = page.get("subtitle") or page.get("claim", "")
+    _add_textbox(slide, Inches(0.8), Inches(3.6), Inches(11.7), Inches(1.0), subtitle, 20, GREY, False, PP_ALIGN.CENTER)
+    if page.get("claim") and page.get("subtitle") and page["claim"] != page["subtitle"]:
+        _add_textbox(slide, Inches(1.0), Inches(4.7), Inches(11.3), Inches(0.9), page["claim"], 20, DARK, False, PP_ALIGN.CENTER)
     return slide
 
 
 def _default_content_slide(prs, page):
     slide = prs.slides.add_slide(prs.slide_layouts[6])
     _add_default_bg(slide, prs)
-    tb = slide.shapes.add_textbox(Inches(0.6), Inches(0.4), Inches(12.1), Inches(1.0))
-    tf = tb.text_frame
-    tf.word_wrap = True
-    p = tf.paragraphs[0]
-    p.text = page.get("title", "")
-    for r in p.runs:
-        r.font.size = Pt(28)
-        r.font.bold = True
-        r.font.color.rgb = DARK
-    bar = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(0.6), Inches(1.25), Inches(2.2), Pt(4))
-    bar.fill.solid()
-    bar.fill.fore_color.rgb = ACCENT
-    bar.line.fill.background()
-    body = slide.shapes.add_textbox(Inches(0.7), Inches(1.7), Inches(7.0), Inches(5.2))
-    btf = body.text_frame
-    btf.word_wrap = True
-    for i, b in enumerate(page.get("bullets", []) or []):
-        pp = btf.paragraphs[0] if i == 0 else btf.add_paragraph()
-        pp.text = "• " + b
-        pp.level = 0
-        pp.space_after = Pt(10)
-        for r in pp.runs:
-            r.font.size = Pt(20)
-            r.font.color.rgb = DARK
-    fig = page.get("figure")
-    if fig and fig.get("path"):
-        _add_picture(slide, prs, fig["path"], fig.get("position", "right"), fig.get("width_in", 4.6))
-        if fig.get("caption"):
-            cap = slide.shapes.add_textbox(Inches(8.2), Inches(6.3), Inches(4.8), Inches(0.9))
-            ctf = cap.text_frame
-            ctf.word_wrap = True
-            cp = ctf.paragraphs[0]
-            cp.text = fig["caption"]
-            for r in cp.runs:
-                r.font.size = Pt(11)
-                r.font.color.rgb = GREY
+    _add_textbox(slide, Inches(0.55), Inches(0.35), Inches(12.2), Inches(0.8), page.get("title", ""), 28, DARK, True)
+    bar = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(0.58), Inches(1.15), Inches(2.2), Pt(4))
+    bar.fill.solid(); bar.fill.fore_color.rgb = ACCENT; bar.line.fill.background()
+    fig = page.get("figure") or {}
+    has_fig = bool(fig.get("path"))
+    body_width = 6.7 if has_fig and fig.get("position", "right") != "full" else 11.9
+    _add_textbox(slide, Inches(0.65), Inches(1.42), Inches(body_width), Inches(0.85), page.get("claim", ""), 19, ACCENT, True)
+    body = slide.shapes.add_textbox(Inches(0.7), Inches(2.35), Inches(body_width), Inches(4.45))
+    tf = body.text_frame; tf.clear(); tf.word_wrap = True; tf.auto_size = MSO_AUTO_SIZE.NONE
+    for i, bullet in enumerate(page.get("bullets", []) or []):
+        p = tf.paragraphs[0] if i == 0 else tf.add_paragraph()
+        p.text = "• " + bullet
+        p.space_after = Pt(9)
+        for run in p.runs:
+            run.font.size = Pt(19); run.font.color.rgb = DARK
+    if has_fig:
+        pic = _add_picture(slide, prs, fig["path"], fig.get("position", "right"), fig.get("width_in", 4.6))
+        _add_caption(slide, prs, pic, fig.get("caption") or fig.get("label"))
+    if page.get("table"):
+        _add_table(slide, prs, page["table"])
     return slide
 
 
 def _render_page(prs, page, blank):
-    role = page.get("role", "content")
-    title = page.get("title", "")
-    bullets = page.get("bullets", []) or []
-    subtitle = page.get("subtitle")
-    fig = page.get("figure")
-    notes = page.get("speaker_notes", "")
-    has_fig = bool(fig and fig.get("path"))
-
     if blank:
-        slide = _default_title_slide(prs, page) if role == "title" else _default_content_slide(prs, page)
+        slide = _default_title_slide(prs, page) if page.get("role") == "title" else _default_content_slide(prs, page)
     else:
-        layout = find_layout(prs, role, has_fig)
-        slide = prs.slides.add_slide(layout)
-        _set_text(_find_ph(slide, [PP_PLACEHOLDER.TITLE, PP_PLACEHOLDER.CENTER_TITLE], idx=0), title)
+        fig = page.get("figure") or {}
+        slide = prs.slides.add_slide(find_layout(prs, page.get("role", "content"), bool(fig.get("path"))))
+        title_ph = _find_ph(slide, [PP_PLACEHOLDER.TITLE, PP_PLACEHOLDER.CENTER_TITLE], idx=0)
+        if title_ph is None:
+            title_ph = _add_textbox(slide, Inches(0.5), Inches(0.3), prs.slide_width - Inches(1.0), Inches(0.8), "", 28, DARK, True)
+        _set_text(title_ph, page.get("title", ""))
+        subtitle = page.get("subtitle") or (page.get("claim") if page.get("role") == "title" else None)
         if subtitle:
             _set_text(_find_ph(slide, [PP_PLACEHOLDER.SUBTITLE]), subtitle)
-        _set_bullets(_find_ph(slide, [PP_PLACEHOLDER.BODY, PP_PLACEHOLDER.OBJECT], idx=1), bullets)
-        if has_fig:
+        body_ph = _find_ph(slide, [PP_PLACEHOLDER.BODY, PP_PLACEHOLDER.OBJECT], idx=1)
+        if not _set_content(body_ph, page.get("claim", ""), page.get("bullets", [])) and page.get("role") != "title":
+            _add_textbox(slide, Inches(0.65), Inches(1.45), Inches(6.5), Inches(0.8), page.get("claim", ""), 19, ACCENT, True)
+            body = slide.shapes.add_textbox(Inches(0.7), Inches(2.35), Inches(6.4), Inches(4.2))
+            _set_content(body, "", page.get("bullets", []))
+        if fig.get("path"):
             pic_ph = _find_ph(slide, [PP_PLACEHOLDER.PICTURE])
+            pic = None
             if pic_ph is not None:
                 try:
-                    pic_ph.insert_picture(fig["path"])
+                    pic = _add_picture_contain(slide, fig["path"], pic_ph.left, pic_ph.top, pic_ph.width, pic_ph.height)
                 except Exception:
-                    _add_picture(slide, prs, fig["path"], fig.get("position", "right"), fig.get("width_in", 4.6))
+                    pic = None
+            if pic is None:
+                pic = _add_picture(slide, prs, fig["path"], fig.get("position", "right"), fig.get("width_in", 4.6))
+            _add_caption(slide, prs, pic, fig.get("caption") or fig.get("label"))
+        if page.get("table"):
+            if body_ph is not None:
+                _set_content(body_ph, page.get("claim", ""), [])
+                body_ph.height = Inches(0.8)
+                _add_table(slide, prs, page["table"], body_ph.left, body_ph.top + Inches(0.95),
+                           body_ph.width, max(Inches(2.0), prs.slide_height - body_ph.top - Inches(1.65)))
             else:
-                _add_picture(slide, prs, fig["path"], fig.get("position", "right"), fig.get("width_in", 4.6))
-    _set_notes(slide, notes)
+                _add_table(slide, prs, page["table"])
+    _set_notes(slide, page.get("speaker_notes", ""))
     return slide
 
 
 def _edit_page(prs, page, blank):
-    """编辑模式: 只改目标页(标题/正文/备注/图片), 不删其他 shape, 不改母版。
-    返回 (slide, diff), diff 记录每个被改字段的 old/new, 支撑逐页 diff 复核。"""
-    idx = int(page.get("index", 1)) - 1
-    if idx < 0 or idx >= _nslides(prs):
-        slide = _render_page(prs, page, blank)
-        return slide, [{"field": "new_slide", "old": "", "new": page.get("title", "")}]
+    idx = int(page["index"]) - 1
+    if idx >= _nslides(prs):
+        return _render_page(prs, page, blank), [{"field": "new_slide", "old": "", "new": page.get("title", "")}]
     slide = prs.slides[idx]
     diff = []
-    title = page.get("title", "")
-    bullets = page.get("bullets", []) or []
-    fig = page.get("figure")
-    notes = page.get("speaker_notes", "")
+    title, bullets = page.get("title", ""), page.get("bullets", []) or []
+    claim, notes = page.get("claim", ""), page.get("speaker_notes", "")
+    fig = page.get("figure") or {}
     if title:
         title_ph = _find_ph(slide, [PP_PLACEHOLDER.TITLE, PP_PLACEHOLDER.CENTER_TITLE], idx=0)
         if title_ph is not None:
-            old = _shape_text(title_ph)
-            if old != title:
-                diff.append({"field": "title", "old": old, "new": title})
-            _set_text(title_ph, title)
+            old = _shape_text(title_ph); _set_text(title_ph, title)
+            if old != title: diff.append({"field": "title", "old": old, "new": title})
         else:
-            for sh in slide.shapes:
-                if sh.has_text_frame:
-                    old = _shape_text(sh)
-                    if old != title:
-                        diff.append({"field": "title", "old": old, "new": title})
-                    _set_text(sh, title)
-                    break
-    if bullets:
+            _add_textbox(slide, Inches(0.5), Inches(0.3), prs.slide_width - Inches(1.0), Inches(0.8), title, 28, DARK, True)
+            diff.append({"field": "title", "old": "", "new": title})
+    if claim or bullets:
         body_ph = _find_ph(slide, [PP_PLACEHOLDER.BODY, PP_PLACEHOLDER.OBJECT], idx=1)
-        old_body = _shape_text(body_ph) if body_ph is not None else ""
-        new_body = "\n".join(bullets)
-        if old_body != new_body:
-            diff.append({"field": "body", "old": old_body, "new": new_body})
-        _set_bullets(body_ph, bullets)
-    if fig and fig.get("path"):
-        if _add_picture(slide, prs, fig["path"], fig.get("position", "right"), fig.get("width_in", 4.6)):
-            diff.append({"field": "figure", "old": "", "new": fig.get("label") or fig.get("path", "")})
+        if body_ph is not None:
+            old = _shape_text(body_ph); _set_content(body_ph, claim, bullets)
+            new = _shape_text(body_ph)
+            if old != new: diff.append({"field": "body", "old": old, "new": new})
+        else:
+            _add_textbox(slide, Inches(0.65), Inches(1.45), Inches(6.5), Inches(0.8), claim, 19, ACCENT, True)
+            body = slide.shapes.add_textbox(Inches(0.7), Inches(2.35), Inches(6.4), Inches(4.2))
+            _set_content(body, "", bullets)
+            diff.append({"field": "body", "old": "", "new": "\n".join(([claim] if claim else []) + bullets)})
+    if fig.get("path"):
+        pic = _add_picture(slide, prs, fig["path"], fig.get("position", "right"), fig.get("width_in", 4.6))
+        if pic is not None:
+            _add_caption(slide, prs, pic, fig.get("caption") or fig.get("label"))
+            diff.append({"field": "figure", "old": "", "new": fig.get("label") or fig["path"]})
+    if page.get("table"):
+        _add_table(slide, prs, page["table"])
+        diff.append({"field": "table", "old": "", "new": page["table"].get("source") or page["table"].get("caption", "")})
     if notes:
-        old_notes = _notes_text(slide)
-        if old_notes != notes:
-            diff.append({"field": "notes", "old": old_notes, "new": notes})
-        _set_notes(slide, notes)
+        old = _notes_text(slide); _set_notes(slide, notes)
+        if old != notes: diff.append({"field": "notes", "old": old, "new": notes})
     return slide, diff
+
+
+def validate_plan(plan):
+    errors = []
+    pages = plan.get("deck")
+    if not isinstance(pages, list) or not pages:
+        return ["deck 必须是非空页列表"]
+    expected = plan.get("slide_count")
+    if expected is not None and not isinstance(expected, int):
+        errors.append("slide_count 必须是整数")
+    editing = bool(plan.get("starting_deck_pptx"))
+    indices = [p.get("index") for p in pages]
+    if editing:
+        if any(not isinstance(i, int) or i < 1 for i in indices) or len(set(indices)) != len(indices) or indices != sorted(indices):
+            errors.append("编辑模式页码必须是递增且不重复的正整数: %s" % indices)
+    elif indices != list(range(1, len(pages) + 1)):
+        errors.append("生成模式页码必须从 1 连续递增: %s" % indices)
+    for key, label in (("starting_deck_pptx", "起始稿"), ("template_pptx", "模板")):
+        if plan.get(key) and not os.path.isfile(plan[key]):
+            errors.append("%s不存在: %s" % (label, plan[key]))
+    for i, page in enumerate(pages, 1):
+        if not page.get("title"):
+            errors.append("第 %d 页缺 title" % i)
+        if page.get("role") != "title" and not page.get("claim"):
+            errors.append("第 %d 页缺 claim" % i)
+        if not page.get("speaker_notes"):
+            errors.append("第 %d 页缺 speaker_notes" % i)
+        bullets = page.get("bullets", []) or []
+        if len(bullets) > 5:
+            errors.append("第 %d 页要点超过 5 条" % i)
+        if any(len(str(b)) > 90 for b in bullets):
+            errors.append("第 %d 页存在超过 90 字符的要点" % i)
+        fig = page.get("figure") or {}
+        table = page.get("table") or {}
+        if table:
+            if bullets:
+                errors.append("第 %d 页表格与 bullets 不能同页；请将结论放入 claim/caption 或拆页" % i)
+            if fig.get("path"):
+                errors.append("第 %d 页表格与图片不能同页；请拆页" % i)
+            if not table.get("headers") or not table.get("rows"):
+                errors.append("第 %d 页 table 缺 headers/rows" % i)
+        if fig.get("path") and not os.path.isfile(fig["path"]):
+            errors.append("第 %d 页图片不存在: %s" % (i, fig["path"]))
+        if page.get("role") not in ("title", "references", "agenda", "outline") and not page.get("evidence"):
+            errors.append("第 %d 页缺 evidence" % i)
+    return errors
 
 
 def main(argv):
     if not HAS_PPTX:
-        print("ERROR: python-pptx 不可用: %s" % PPTX_IMPORT_ERR, file=sys.stderr)
-        print("请先: python3 -m pip install python-pptx", file=sys.stderr)
+        print("ERROR: python-pptx 不可用: %s; 请安装 python-pptx" % PPTX_IMPORT_ERR, file=sys.stderr)
         return 2
     if len(argv) < 2:
         print(__doc__, file=sys.stderr)
         return 2
-    plan_path = argv[1]
-    out_path = argv[2] if len(argv) > 2 else "deck.pptx"
+    plan_path, out_path = argv[1], argv[2] if len(argv) > 2 else "deck.pptx"
     out_dir = os.path.dirname(os.path.abspath(out_path)) or "."
     os.makedirs(out_dir, exist_ok=True)
-
+    manifest = {"ok": False, "pages": [], "errors": [], "diff": []}
     try:
-        with open(plan_path, "r", encoding="utf-8") as f:
-            plan = json.load(f)
-    except Exception as e:
-        print("ERROR: 无法读取 plan.json: %s" % e, file=sys.stderr)
-        return 2
-
-    manifest = {"ok": False, "pages": [], "errors": []}
-    mode = "?"
-    try:
-        template = plan.get("template_pptx")
-        starting = plan.get("starting_deck_pptx")
-        blank = True
-        if starting and os.path.exists(starting):
-            prs = Presentation(starting)
-            blank = False
-            mode = "edit"
-        elif template and os.path.exists(template):
-            prs = Presentation(template)
-            blank = False
-            mode = "generate"
+        with open(plan_path, "r", encoding="utf-8") as handle:
+            plan = json.load(handle)
+        errors = validate_plan(plan)
+        if errors:
+            raise ValueError("plan 校验失败:\n- " + "\n- ".join(errors))
+        starting, template = plan.get("starting_deck_pptx"), plan.get("template_pptx")
+        if starting:
+            prs, blank, mode = Presentation(starting), False, "edit"
+        elif template:
+            prs, blank, mode = Presentation(template), False, "generate"
         else:
-            prs = _blank_presentation()
-            blank = True
-            mode = "default"
-            if template:
-                manifest["errors"].append("模板缺失, 降级为内置风格: %s" % template)
-
-        for page in plan.get("deck", []):
+            prs, blank, mode = _blank_presentation(), True, "default"
+        expected = plan.get("slide_count")
+        current = _nslides(prs)
+        final_count = current + (sum(1 for p in plan["deck"] if p["index"] > current) if mode == "edit" else len(plan["deck"]))
+        if expected is not None and final_count != expected:
+            raise ValueError("最终页数将违反 slide_count: 预计 %d, 要求 %d" % (final_count, expected))
+        for page in plan["deck"]:
             if mode == "edit":
-                _, pdiff = _edit_page(prs, page, blank)
-                if pdiff:
-                    manifest.setdefault("diff", []).append({"page": page.get("index"), "changes": pdiff})
+                _, changes = _edit_page(prs, page, blank)
+                if changes:
+                    manifest["diff"].append({"page": page["index"], "changes": changes})
             else:
                 _render_page(prs, page, blank)
             fig = page.get("figure") or {}
-            manifest["pages"].append({
-                "index": page.get("index"),
-                "role": page.get("role"),
-                "title": page.get("title"),
-                "claim": page.get("claim"),
-                "bullet_count": len(page.get("bullets", []) or []),
-                "has_figure": bool(fig.get("path")),
-                "figure_label": fig.get("label"),
-                "has_notes": bool(page.get("speaker_notes")),
-                "evidence_count": len(page.get("evidence", []) or []),
-            })
-
+            manifest["pages"].append({"index": page["index"], "role": page.get("role"), "title": page.get("title"),
+                "claim": page.get("claim"), "bullet_count": len(page.get("bullets", []) or []),
+                "has_figure": bool(fig.get("path")), "figure_label": fig.get("label"),
+                "has_notes": bool(page.get("speaker_notes")), "evidence_count": len(page.get("evidence", []) or [])})
         prs.save(out_path)
-        manifest["ok"] = True
-        manifest["deck_path"] = out_path
-        manifest["slide_count"] = _nslides(prs)
-        manifest["mode"] = mode
-    except Exception as e:
-        manifest["errors"].append(traceback.format_exc(limit=5))
-        print("ERROR: %s" % e, file=sys.stderr)
-        traceback.print_exc(limit=5, file=sys.stderr)
-
-    manifest_path = os.path.join(out_dir, "manifest.json")
-    try:
-        with open(manifest_path, "w", encoding="utf-8") as f:
-            json.dump(manifest, f, ensure_ascii=False, indent=2)
-    except Exception:
-        pass
-    print(json.dumps({
-        "ok": manifest["ok"],
-        "deck_path": out_path,
-        "slide_count": len(manifest["pages"]),
-        "manifest": manifest_path,
-        "mode": mode,
-        "errors": manifest["errors"],
-    }, ensure_ascii=False))
+        manifest.update(ok=True, deck_path=out_path, slide_count=_nslides(prs), mode=mode)
+    except Exception as exc:
+        manifest["errors"].append(str(exc))
+        print("ERROR: %s" % exc, file=sys.stderr)
+    with open(os.path.join(out_dir, "manifest.json"), "w", encoding="utf-8") as handle:
+        json.dump(manifest, handle, ensure_ascii=False, indent=2)
+    print(json.dumps({"ok": manifest["ok"], "deck_path": out_path, "slide_count": manifest.get("slide_count", 0),
+                      "mode": manifest.get("mode"), "errors": manifest["errors"]}, ensure_ascii=False))
     return 0 if manifest["ok"] else 1
 
 
