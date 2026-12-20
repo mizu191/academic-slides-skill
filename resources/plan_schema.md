@@ -52,9 +52,11 @@ evidence 对象字段：
 - `pages`：页级结构（角色/标题/主张/要点/图/讲稿）——对应题面"可编辑演示文件"的页级结构。
 - `evidence_map`：页级证据映射——对应题面"页级证据映射"。
 - `rendering` + `versions` + `change_log`：渲染与版本记录——对应题面"渲染与版本记录"。
+- `diff`：编辑模式的逐页 diff（由 `build_deck.py` 的 `manifest.diff` 产出，old→new 逐字段）。
+- `run_log`：运行日志路径（`/app/output/run.log`）。
 - `sources`：事实来源文件清单；`uncertainty`/`limitations`：诚实声明不确定与局限。
 
-`build_deck.py` 会输出 `manifest.json`（页清单），可直接作为 `pages` 的骨架；`render_verify.py` 输出 `render_manifest.json`，可直接作为 `rendering` 的骨架。模型只需把它们并入 result.json 并补齐 `evidence_map`、`change_log`、`uncertainty`、`limitations` 与 `output_contract` 专属字段。
+`build_deck.py` 会输出 `manifest.json`（页清单 + 编辑模式 `diff`），可直接作为 `pages`/`diff` 的骨架；`render_verify.py` 输出 `render_manifest.json`，可直接作为 `rendering` 的骨架；`final_check.py` 校验 result.json 契约镜像与产物完整性。模型只需把它们并入 result.json 并补齐 `evidence_map`、`change_log`、`uncertainty`、`limitations` 与 `output_contract` 专属字段。
 
 ## 3. 示例（示意，非正式案例结果）
 

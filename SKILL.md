@@ -54,6 +54,7 @@ description: 把一篇论文或科研材料做成可讲的学术汇报 PPT：提
 - 读 `/input/case.json`、`/input/task.md`，打印结构。
 - 用 shell 列出 `/input` 与所有材料目录，确认论文/模板/起始稿真实存在、可读（`ls -la`、`file`）。
 - 定下：听众、时长、页数、语言、输出契约字段、模板路径。
+- **初始化运行日志** `/app/output/run.log`：此后每一步的关键命令、输入输出路径、发现的告警/降级/失败都追加一行，供他人复跑与复核。开头记 `case_id`、材料路径、约束。
 
 ### 阶段 1：解析论文（工具为主，模型只做判断）
 1. 提取全文文本：`pdftotext -layout /input/<paper>.pdf /app/work/paper.txt`（扫描件无文本时改用 OCR 工具，并记录 `ocr: true`）。
@@ -70,12 +71,19 @@ description: 把一篇论文或科研材料做成可讲的学术汇报 PPT：提
 
 规划时自问（防"段落塞页"）：这页的一句话主张是什么？听众听完能带走什么？图 3 和图 4 谁先出现更顺？要点 ≤5 了吗？
 
+**每页内容质量规范（逐页套用）**：
+- `title`（短标签）与 `claim`（一句话主张）分开：title 是"这页讲什么"（≤12 字/词），claim 是"这页的结论"（一个完整陈述句，含关键数字或定性结论）。听众只看 title+claim 就能抓住这一页。
+- `bullets` 是 claim 的**证据支撑**，不是并列的事实堆砌；每条要么给数字、要么给方法步骤、要么给对照，且能指回 `evidence`。
+- `speaker_notes` 写成**可念出的完整口播**（目标语言），包含"先看什么（图/表/数字）→ 结论是什么 → 与前后页怎么衔接"，不是 bullet 的复述。
+- 图注：幻灯片上的图注用论文原文图注或忠实缩写，`label`（Fig. N / Table N）必须与论文编号一致，图内标注不得与图注冲突。
+- 换受众（`audience`）：导师 → 突出方法严谨性与限制；评审 → 突出新颖性与证据强度；同行 → 突出技术细节与可比性；据此调整 claim 措辞与要点取舍，但**不改事实与数字**。
+
 ### 阶段 3：生成/编辑 deck（脚本 + 内联兜底）
 - 首选：`python3 <skill_dir>/resources/build_deck.py /app/work/plan.json /app/output/deck.pptx`
   `<skill_dir>` 即本 SKILL.md 所在目录（通常 `/skills/weekly-skill`）；找不到脚本时，按本文件第 6 节的内联代码片段自行用 python-pptx 实现。
 - 脚本打开模板（或起始稿），复用其 layout/placeholder 与主题，只填内容；无模板时用内置简洁学术风（白底、深灰正文、单强调色、统一页脚）。
-- 起始稿模式：只改 `plan.json` 指定的页；新增页用模板的对应 layout。
-- 生成后立即把 `deck.pptx` 复制一份 `deck_v<n>.pptx` 备查，并记录 `change_log`。
+- 起始稿模式（编辑）契约：`plan.json` 里每一页写**该页替换后的完整内容**（标题 + 全部要点 + 讲稿 + 图），脚本原子替换目标页的标题/正文/备注/图，**不删页内其它 shape、不改其它页、不改母版**；`manifest.json` 的 `diff` 数组逐字段记录 old→new（逐页 diff）。若目标页不存在，脚本按模板新增该页并记为 `new_slide`。
+- 生成后立即把 `deck.pptx` 复制一份 `deck_v<n>.pptx` 备查，并把版本/变更追加 `change_log` 与 `run.log`。
 
 ### 阶段 4：渲染与校验（脚本）
 1. 渲染 PDF：`python3 <skill_dir>/resources/render_verify.py /app/output/deck.pptx /app/output/render`
@@ -84,15 +92,21 @@ description: 把一篇论文或科研材料做成可讲的学术汇报 PPT：提
 3. 若发现溢出/缺字体/裁切：**减少要点或拆页**，改 `plan.json` 重跑阶段 3–4，直到通过或记录为已知问题。优先改内容，不靠缩小字号硬塞。
 
 ### 阶段 5：证据映射与 result.json
-- 用阶段 1 的摘记生成 `evidence_map`：每页 → 论文图/表/章节/数据 + 原文短引 + 页号，并对每条短引做"原文子串校验"（可用 `python3 <skill_dir>/resources/verify_fidelity.py /app/work/paper.txt /app/work/plan.json` 辅助）。
-- 写 `/app/output/result.json`：**先镜像 `case.json` 中 `output_contract` 的每一个字段**，再补齐本文件第 5 节的标准字段（`case_id`, `status`, `deck`, `pages`, `evidence_map`, `rendering`, `versions`, `change_log`, `sources`, `uncertainty`, `limitations`）。
+- 用阶段 1 的摘记生成 `evidence_map`：每页 → 论文图/表/章节/数据 + 原文短引 + 页号，并对每条短引做"原文子串校验"（可用 `python3 <skill_dir>/resources/verify_fidelity.py /app/work/paper.txt /app/work/plan.json` 辅助）。**每个关键数字都必须有出处短引**，凡 `verify_fidelity.py` 报未命中的数字/短引，一律回原文核对后再决定改页还是改短引。
+- 写 `/app/output/result.json`，按以下顺序，**output_contract 镜像优先**：
+  1. 打印 `case.json` 中 `output_contract` 的完整结构（键名树，含嵌套）。
+  2. 对其中**每一个字段**（含嵌套字段），在 result.json 中写同名同结构的值；值取自本 Skill 产出的对应数据（可编辑文件路径、页结构、证据映射、渲染记录等）。
+  3. 再叠加本文件第 5 节的标准字段。若标准字段与契约字段同名，以契约的定义为准。
+  4. 保存后立即运行终检脚本，确认契约字段零缺失。
 
 ### 阶段 6：终检（提交前必做）
-1. `result.json` 是合法 JSON，含 `case_id`，且 `output_contract` 的每个字段都有值。
-2. 每页每个数字：回 `paper.txt` 用 grep 复核一遍，找不到逐字匹配的立即改回原文。
-3. 图注、图表编号与论文一致；页数、页序符合约束。
-4. `/app/output` 下齐备：`deck.pptx`、`deck.pdf`、`render/page-*.png`、`result.json`、`figs/`、版本与记录。
-5. 有失败/不确定就写进 `status`（`success`/`partial`/`failed`）与 `uncertainty`，**不假装成功**。
+1. 运行终检脚本：`python3 <skill_dir>/resources/final_check.py /app/output/result.json /app/output /input/case.json`。有任一 fail 就定位并修复后重跑，直到全 pass 或把无法满足项写进 `limitations`。
+2. `result.json` 是合法 JSON，含 `case_id`，且 `output_contract` 的每个字段（含嵌套）都有值。
+3. 每页每个数字：回 `paper.txt` 用 grep 复核一遍，找不到逐字匹配的立即改回原文。
+4. 图注、图表编号与论文一致；页数、页序符合约束。
+5. 逐项对照六要素，缺一不可：**论文主线**（研究问题→方法→结果→限制→结论）、**页结构**（每页角色/标题/主张/要点）、**图表引用**（原图或重绘，编号与图注对齐）、**讲解逻辑**（页序顺、备注全）、**模板约束**（母版/字号/配色/页脚未破坏）、**导出渲染**（PDF/PNG 齐、无溢出缺字裁切）。任一要素缺失 → 回对应阶段补齐。
+6. `/app/output` 下齐备：`deck.pptx`、`deck.pdf`、`render/page-*.png`、`result.json`、`figs/`、`manifest.json`、`render_manifest.json`、`fidelity_report.json`、`final_check.json`、`run.log`、版本与 `change_log`。
+7. 有失败/不确定就写进 `status`（`success`/`partial`/`failed`）与 `uncertainty`，**不假装成功**。
 
 ## 5. 输出结构（result.json 标准字段）
 
@@ -124,7 +138,9 @@ description: 把一篇论文或科研材料做成可讲的学术汇报 PPT：提
     "checks": [{"page": 1, "issue": "overflow | font | image_crop | none", "status": "ok | warn | fail", "detail": "…"}]
   },
   "versions": [{"file": "deck_v1.pptx", "note": "初稿", "status": "superseded"}, {"file": "deck.pptx", "note": "交付版", "status": "deliverable"}],
+  "diff": [{"page": 2, "changes": [{"field": "title", "old": "旧标题", "new": "新标题"}]}],
   "change_log": [{"step": "…", "what": "…", "why": "…", "file": "…"}],
+  "run_log": "run.log",
   "sources": ["/input/paper.pdf", "/input/template.pptx"],
   "uncertainty": ["不确定/无法判断处，逐条说明"],
   "limitations": ["本稿局限/缺失处，逐条说明"]
@@ -139,6 +155,7 @@ description: 把一篇论文或科研材料做成可讲的学术汇报 PPT：提
 - `build_deck.py`：读 `plan.json`，产出 `deck.pptx` + `manifest.json`。依赖 `python-pptx`（`python3 -c "import pptx"` 检查，缺则 `pip install python-pptx`）。
 - `render_verify.py`：`deck.pptx` → `deck.pdf` → `render/page-*.png` + `render_manifest.json`（含逐页检查）。
 - `verify_fidelity.py`：`paper.txt` vs `plan.json` 的逐字证据校验，产出 `fidelity_report.json`。
+- `final_check.py`：提交前终检，校验 `result.json` 契约镜像与产物完整性，产出 `final_check.json`。
 - `plan_schema.md`：`plan.json` 与 `result.json` 的完整字段说明。
 
 ### 内联兜底（脚本缺失/失败时用 python-pptx 直接写）
@@ -172,4 +189,4 @@ prs.save("/app/output/deck.pptx")
 ```json
 {"case_id":"demo-001","task":"12页、15分钟、面向导师的组会汇报","materials":{"paper":"/input/paper.pdf","template":"/input/template.pptx"},"constraints":{"audience":"导师","minutes":15,"slide_count":12,"language":"zh"},"output_contract":{"deck_path":"string","evidence_map":"list","render_record":"object"}}
 ```
-流程：阶段 0 读题 → 阶段 1 `pdftotext`/`pdftoppm` 解析论文 → 阶段 2 写 `plan.json`（12 页）→ 阶段 3 `build_deck.py` 生成 `deck.pptx` → 阶段 4 `render_verify.py` 导出并校验 → 阶段 5 生成 `evidence_map` 与 `result.json` → 阶段 6 数字逐字复核后交付。示意输出见 `resources/examples/example_result.json`（**标明为示例**）。
+流程：阶段 0 读题并建 `run.log` → 阶段 1 `pdftotext`/`pdftoppm` 解析论文 → 阶段 2 写 `plan.json`（12 页）→ 阶段 3 `build_deck.py` 生成 `deck.pptx` → 阶段 4 `render_verify.py` 导出并校验 → 阶段 5 生成 `evidence_map` 与 `result.json`（镜像 `output_contract`）→ 阶段 6 `verify_fidelity.py` 数字逐字复核 + `final_check.py` 终检后交付。示意输出见 `resources/examples/example_result.json`（**标明为示例**）。

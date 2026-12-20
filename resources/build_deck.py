@@ -152,6 +152,20 @@ def _set_notes(slide, notes):
     return False
 
 
+def _shape_text(shape):
+    try:
+        return (shape.text_frame.text or "").strip()
+    except Exception:
+        return ""
+
+
+def _notes_text(slide):
+    try:
+        return (slide.notes_slide.notes_text_frame.text or "").strip()
+    except Exception:
+        return ""
+
+
 def _blank_presentation():
     prs = Presentation()
     prs.slide_width = Inches(13.333)
@@ -273,27 +287,49 @@ def _render_page(prs, page, blank):
 
 
 def _edit_page(prs, page, blank):
+    """编辑模式: 只改目标页(标题/正文/备注/图片), 不删其他 shape, 不改母版。
+    返回 (slide, diff), diff 记录每个被改字段的 old/new, 支撑逐页 diff 复核。"""
     idx = int(page.get("index", 1)) - 1
     if idx < 0 or idx >= _nslides(prs):
-        return _render_page(prs, page, blank)
+        slide = _render_page(prs, page, blank)
+        return slide, [{"field": "new_slide", "old": "", "new": page.get("title", "")}]
     slide = prs.slides[idx]
+    diff = []
     title = page.get("title", "")
     bullets = page.get("bullets", []) or []
     fig = page.get("figure")
     notes = page.get("speaker_notes", "")
     if title:
         title_ph = _find_ph(slide, [PP_PLACEHOLDER.TITLE, PP_PLACEHOLDER.CENTER_TITLE], idx=0)
-        if not _set_text(title_ph, title):
+        if title_ph is not None:
+            old = _shape_text(title_ph)
+            if old != title:
+                diff.append({"field": "title", "old": old, "new": title})
+            _set_text(title_ph, title)
+        else:
             for sh in slide.shapes:
                 if sh.has_text_frame:
+                    old = _shape_text(sh)
+                    if old != title:
+                        diff.append({"field": "title", "old": old, "new": title})
                     _set_text(sh, title)
                     break
     if bullets:
-        _set_bullets(_find_ph(slide, [PP_PLACEHOLDER.BODY, PP_PLACEHOLDER.OBJECT], idx=1), bullets)
+        body_ph = _find_ph(slide, [PP_PLACEHOLDER.BODY, PP_PLACEHOLDER.OBJECT], idx=1)
+        old_body = _shape_text(body_ph) if body_ph is not None else ""
+        new_body = "\n".join(bullets)
+        if old_body != new_body:
+            diff.append({"field": "body", "old": old_body, "new": new_body})
+        _set_bullets(body_ph, bullets)
     if fig and fig.get("path"):
-        _add_picture(slide, prs, fig["path"], fig.get("position", "right"), fig.get("width_in", 4.6))
-    _set_notes(slide, notes)
-    return slide
+        if _add_picture(slide, prs, fig["path"], fig.get("position", "right"), fig.get("width_in", 4.6)):
+            diff.append({"field": "figure", "old": "", "new": fig.get("label") or fig.get("path", "")})
+    if notes:
+        old_notes = _notes_text(slide)
+        if old_notes != notes:
+            diff.append({"field": "notes", "old": old_notes, "new": notes})
+        _set_notes(slide, notes)
+    return slide, diff
 
 
 def main(argv):
@@ -339,7 +375,9 @@ def main(argv):
 
         for page in plan.get("deck", []):
             if mode == "edit":
-                _edit_page(prs, page, blank)
+                _, pdiff = _edit_page(prs, page, blank)
+                if pdiff:
+                    manifest.setdefault("diff", []).append({"page": page.get("index"), "changes": pdiff})
             else:
                 _render_page(prs, page, blank)
             fig = page.get("figure") or {}

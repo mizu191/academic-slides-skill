@@ -23,9 +23,10 @@ README.md                     本文件
 SUBMISSION.md                 提交说明（好任务/好作品/好效果）
 GITHUB_URL.txt                GitHub 公开链接
 resources/
-  build_deck.py               读 plan.json -> 生成/编辑 deck.pptx + manifest.json
+  build_deck.py               读 plan.json -> 生成/编辑 deck.pptx + manifest.json（编辑模式含逐页 diff）
   render_verify.py            deck.pptx -> deck.pdf + page-*.png + render_manifest.json
   verify_fidelity.py          paper.txt vs plan.json 的逐字证据校验
+  final_check.py              提交前终检：result.json 契约镜像 + 产物完整性
   plan_schema.md              plan.json / result.json 字段契约
   examples/                   最小调用示例（示意，非正式案例结果）
 ```
@@ -40,12 +41,13 @@ resources/
 4. `python3 resources/build_deck.py plan.json /app/output/deck.pptx`。
 5. `python3 resources/render_verify.py /app/output/deck.pptx /app/output/render`。
 6. `python3 resources/verify_fidelity.py paper.txt plan.json`。
-7. 生成 `/app/output/result.json`（镜像 `output_contract` 全字段 + 标准字段），终检数字逐字复核。
+7. 生成 `/app/output/result.json`（镜像 `output_contract` 全字段 + 标准字段），数字逐字复核。
+8. `python3 resources/final_check.py /app/output/result.json /app/output /input/case.json`，全 pass 后交付。
 
 ## 4. 输入 / 输出
 
 - 输入：论文 PDF（必）、母版/布局模板 .pptx（可选）、起始演示稿 .pptx（可选，进入编辑模式）、数据表（可选）、约束（听众/时长/页数/语言）、输出契约。
-- 输出（`/app/output`）：`deck.pptx`（可编辑）、`deck.pdf` + `render/page-*.png`（渲染预览）、`figs/`（裁取的图）、`manifest.json`、`render_manifest.json`、`fidelity_report.json`、`result.json`、版本与 `change_log`。
+- 输出（`/app/output`）：`deck.pptx`（可编辑）、`deck.pdf` + `render/page-*.png`（渲染预览）、`figs/`（裁取的图）、`manifest.json`（含编辑模式逐页 diff）、`render_manifest.json`、`fidelity_report.json`、`final_check.json`、`result.json`、`run.log`、版本与 `change_log`。
 
 ## 5. 适用场景与边界
 

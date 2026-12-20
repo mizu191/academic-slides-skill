@@ -33,7 +33,9 @@ def _interesting_number(tok):
 
 def _norm(s):
     s = re.sub(r"\u00ad", "", s or "")  # 去软连字符
-    s = re.sub(r"[ \t\u00a0]+", " ", s)
+    s = re.sub(r"-\n\s*", "", s)        # 行尾连字符断词 -> 合并
+    s = re.sub(r"[ \t\u00a0\u3000\f\v]+", " ", s)  # 各类空白 -> 单空格
+    s = re.sub(r"\n+", " ", s)
     return s.strip()
 
 

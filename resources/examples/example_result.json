@@ -16,7 +16,9 @@
   ],
   "render_record": {"pdf": "deck.pdf", "previews": ["render/page-01.png", "render/page-02.png", "render/page-03.png", "render/page-04.png"], "template": "/input/template.pptx", "fonts_used": [], "missing_fonts": [], "checks": [{"check": "page_count", "status": "ok", "detail": "ppt=4 pdf/png=4"}]},
   "versions": [{"file": "deck_v1.pptx", "note": "初稿", "status": "superseded"}, {"file": "deck.pptx", "note": "交付版", "status": "deliverable"}],
+  "diff": [],
   "change_log": [{"step": "generate", "what": "由 plan.json 生成 4 页 deck", "why": "初始交付", "file": "deck.pptx"}],
+  "run_log": "run.log",
   "sources": ["/input/paper.pdf", "/input/template.pptx"],
   "uncertainty": [],
   "limitations": []
