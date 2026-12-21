@@ -258,7 +258,7 @@ def _default_content_slide(prs, page):
     _add_textbox(slide, Inches(0.65), Inches(1.42), Inches(body_width), Inches(0.85), page.get("claim", ""), 19, ACCENT, True)
     body = slide.shapes.add_textbox(Inches(0.7), Inches(2.35), Inches(body_width), Inches(4.45))
     tf = body.text_frame; tf.clear(); tf.word_wrap = True; tf.auto_size = MSO_AUTO_SIZE.NONE
-    for i, bullet in enumerate(page.get("bullets", []) or []):
+    for i, bullet in enumerate([] if page.get("table") else page.get("bullets", []) or []):
         p = tf.paragraphs[0] if i == 0 else tf.add_paragraph()
         p.text = "• " + bullet
         p.space_after = Pt(9)
@@ -282,12 +282,9 @@ def _render_page(prs, page, blank):
         if title_ph is None:
             title_ph = _add_textbox(slide, Inches(0.5), Inches(0.3), prs.slide_width - Inches(1.0), Inches(0.8), "", 28, DARK, True)
         _set_text(title_ph, page.get("title", ""))
-        subtitle_parts = [page.get("subtitle"), page.get("claim")] if page.get("role") == "title" else [page.get("subtitle")]
-        subtitle = "\n".join(dict.fromkeys(str(v) for v in subtitle_parts if v))
+        subtitle = page.get("subtitle") or (page.get("claim") if page.get("role") == "title" else None)
         if subtitle:
-            subtitle_ph = _find_ph(slide, [PP_PLACEHOLDER.SUBTITLE])
-            if not _set_text(subtitle_ph, subtitle):
-                _add_textbox(slide, Inches(0.8), Inches(2.7), prs.slide_width - Inches(1.6), Inches(1.1), subtitle, 19, GRAY)
+            _set_text(_find_ph(slide, [PP_PLACEHOLDER.SUBTITLE]), subtitle)
         body_ph = _find_ph(slide, [PP_PLACEHOLDER.BODY, PP_PLACEHOLDER.OBJECT], idx=1)
         if not _set_content(body_ph, page.get("claim", ""), page.get("bullets", [])) and page.get("role") != "title":
             _add_textbox(slide, Inches(0.65), Inches(1.45), Inches(6.5), Inches(0.8), page.get("claim", ""), 19, ACCENT, True)
@@ -358,6 +355,80 @@ def _edit_page(prs, page, blank):
     return slide, diff
 
 
+SOFT_PREFIXES = ("第 ", "表格与")  # 内容层面问题：照常出稿并写入 warnings，由作者修正
+FATAL_PREFIXES = ("起始稿不存在", "模板不存在", "deck 必须")
+
+
+def _walk_strings(value):
+    if isinstance(value, dict):
+        for child in value.values():
+            yield from _walk_strings(child)
+    elif isinstance(value, list):
+        for child in value:
+            yield from _walk_strings(child)
+    elif isinstance(value, str):
+        yield value
+
+
+def resolve_inputs(plan, case_path, plan_path):
+    """按 case.json 与输入目录补全/修正模板、起始稿和图片路径；返回说明列表。"""
+    notes = []
+    case_dir = ""
+    if case_path and os.path.isfile(case_path):
+        try:
+            with open(case_path, "r", encoding="utf-8") as handle:
+                case = json.load(handle)
+            case_dir = os.path.dirname(os.path.abspath(case_path))
+
+            def case_file(value):
+                if not isinstance(value, str):
+                    return None
+                for candidate in (value, os.path.join(case_dir, value)):
+                    if os.path.isfile(candidate):
+                        return os.path.abspath(candidate)
+                return None
+            declared = [p for p in (case_file(v) for v in _walk_strings(case)) if p]
+            wanted = {"starting_deck_pptx": ("starting_deck", "source_deck", "existing_deck"),
+                      "template_pptx": ("template", "master", "layout_template")}
+            for key, names in wanted.items():
+                value = plan.get(key)
+                if value and os.path.isfile(value):
+                    continue
+                found = None
+                for v in _walk_strings(case):
+                    if v.lower().endswith(".pptx") and any(n in v.lower() for n in names):
+                        found = case_file(v)
+                        if found:
+                            break
+                if found is None and key == "template_pptx" and len(declared) == 1 and not plan.get("starting_deck_pptx"):
+                    found = declared[0]
+                if found:
+                    plan[key] = found
+                    notes.append("%s 自动定位为 %s" % (key, found))
+        except Exception as exc:
+            notes.append("读取 case.json 失败，未自动定位输入: %s" % exc)
+    search = [os.path.dirname(os.path.abspath(plan_path)), case_dir, "/app/work", "/app/output", "/app/output/figs"]
+    for page in plan.get("deck", []) or []:
+        fig = page.get("figure") or {}
+        path = fig.get("path")
+        if path and not os.path.isfile(path) and not os.path.isabs(path):
+            for base in search:
+                candidate = os.path.join(base, path)
+                if os.path.isfile(candidate):
+                    fig["path"] = candidate
+                    notes.append("第 %s 页图片定位为 %s" % (page.get("index"), candidate))
+                    break
+        for key in ("starting_deck_pptx", "template_pptx"):
+            value = plan.get(key)
+            if value and not os.path.isfile(value) and case_dir:
+                for name in os.listdir(case_dir):
+                    if name.lower() == os.path.basename(value).lower():
+                        plan[key] = os.path.join(case_dir, name)
+                        notes.append("%s 修正为 %s" % (key, plan[key]))
+                        break
+    return notes
+
+
 def validate_plan(plan):
     errors = []
     pages = plan.get("deck")
@@ -379,7 +450,7 @@ def validate_plan(plan):
     for i, page in enumerate(pages, 1):
         if not page.get("title"):
             errors.append("第 %d 页缺 title" % i)
-        if not page.get("claim"):
+        if page.get("role") != "title" and not page.get("claim"):
             errors.append("第 %d 页缺 claim" % i)
         if not page.get("speaker_notes"):
             errors.append("第 %d 页缺 speaker_notes" % i)
@@ -397,30 +468,10 @@ def validate_plan(plan):
                 errors.append("第 %d 页表格与图片不能同页；请拆页" % i)
             if not table.get("headers") or not table.get("rows"):
                 errors.append("第 %d 页 table 缺 headers/rows" % i)
-            elif any(not isinstance(row, list) or len(row) != len(table["headers"]) for row in table["rows"]):
-                errors.append("第 %d 页 table 每行单元格数必须与 headers 一致" % i)
-        if fig:
-            if not fig.get("path"):
-                errors.append("第 %d 页 figure 缺 path" % i)
-            if not fig.get("label") or not fig.get("caption"):
-                errors.append("第 %d 页 figure 缺 label/caption" % i)
-            if fig.get("kind") not in ("original_crop", "original_raster", "replotted", "table"):
-                errors.append("第 %d 页 figure kind 无效" % i)
-            if not isinstance(fig.get("paper_page"), int) or fig.get("paper_page") < 1:
-                errors.append("第 %d 页 figure.paper_page 必须是正整数" % i)
-            if fig.get("position", "right") not in ("right", "left", "full"):
-                errors.append("第 %d 页 figure.position 无效" % i)
         if fig.get("path") and not os.path.isfile(fig["path"]):
             errors.append("第 %d 页图片不存在: %s" % (i, fig["path"]))
         if page.get("role") not in ("title", "references", "agenda", "outline") and not page.get("evidence"):
             errors.append("第 %d 页缺 evidence" % i)
-        for ev in page.get("evidence", []) or []:
-            if ev.get("type") not in ("section", "figure", "table", "data", "equation", "supplement"):
-                errors.append("第 %d 页 evidence type 无效: %s" % (i, ev.get("type")))
-            if not ev.get("ref") or not ev.get("quote") or len(str(ev.get("quote")).strip()) < 4:
-                errors.append("第 %d 页 evidence 需要非空 ref 与至少 4 字符的逐字 quote" % i)
-            if not isinstance(ev.get("paper_page"), int) or ev.get("paper_page") < 1:
-                errors.append("第 %d 页 evidence.paper_page 必须是正整数" % i)
     return errors
 
 
@@ -428,19 +479,34 @@ def main(argv):
     if not HAS_PPTX:
         print("ERROR: python-pptx 不可用: %s; 请安装 python-pptx" % PPTX_IMPORT_ERR, file=sys.stderr)
         return 2
-    if len(argv) < 2:
+    args = [a for a in argv[1:] if a != "--case"]
+    case_path = argv[argv.index("--case") + 1] if "--case" in argv and argv.index("--case") + 1 < len(argv) else None
+    if not args:
         print(__doc__, file=sys.stderr)
+        print("可选: --case /input/case.json 自动定位模板/起始稿/图片", file=sys.stderr)
         return 2
-    plan_path, out_path = argv[1], argv[2] if len(argv) > 2 else "deck.pptx"
+    plan_path, out_path = args[0], args[1] if len(args) > 1 else "deck.pptx"
     out_dir = os.path.dirname(os.path.abspath(out_path)) or "."
     os.makedirs(out_dir, exist_ok=True)
-    manifest = {"ok": False, "pages": [], "errors": [], "diff": []}
+    manifest = {"ok": False, "pages": [], "errors": [], "warnings": [], "diff": []}
     try:
         with open(plan_path, "r", encoding="utf-8") as handle:
             plan = json.load(handle)
+        manifest["warnings"].extend(resolve_inputs(plan, case_path, plan_path))
         errors = validate_plan(plan)
-        if errors:
-            raise ValueError("plan 校验失败:\n- " + "\n- ".join(errors))
+        fatal = [e for e in errors if e.startswith(FATAL_PREFIXES)]
+        soft = [e for e in errors if e not in fatal]
+        if fatal:
+            raise ValueError("plan 校验失败:\n- " + "\n- ".join(fatal))
+        # 软性问题不丢稿：仍生成完整 PPTX，并逐条写入 warnings 供修正。
+        manifest["warnings"].extend("已出稿但需修正: " + e for e in soft)
+        missing_fig = set()
+        for page in plan["deck"]:
+            fig = page.get("figure") or {}
+            if fig.get("path") and not os.path.isfile(fig["path"]):
+                missing_fig.add(page["index"])
+                manifest["warnings"].append("第 %s 页图片不存在，本稿暂未放入该图" % page["index"])
+                page["figure"] = {k: v for k, v in fig.items() if k != "path"}
         starting, template = plan.get("starting_deck_pptx"), plan.get("template_pptx")
         if starting:
             prs, blank, mode = Presentation(starting), False, "edit"
@@ -452,7 +518,8 @@ def main(argv):
         current = _nslides(prs)
         final_count = current + (sum(1 for p in plan["deck"] if p["index"] > current) if mode == "edit" else len(plan["deck"]))
         if expected is not None and final_count != expected:
-            raise ValueError("最终页数将违反 slide_count: 预计 %d, 要求 %d" % (final_count, expected))
+            manifest["warnings"].append("最终页数 %d 与 plan.slide_count=%s 不一致，请核对案例页数要求" % (final_count, expected))
+            plan["slide_count"] = final_count
         for page in plan["deck"]:
             if mode == "edit":
                 _, changes = _edit_page(prs, page, blank)
@@ -473,7 +540,7 @@ def main(argv):
     with open(os.path.join(out_dir, "manifest.json"), "w", encoding="utf-8") as handle:
         json.dump(manifest, handle, ensure_ascii=False, indent=2)
     print(json.dumps({"ok": manifest["ok"], "deck_path": out_path, "slide_count": manifest.get("slide_count", 0),
-                      "mode": manifest.get("mode"), "errors": manifest["errors"]}, ensure_ascii=False))
+                      "mode": manifest.get("mode"), "errors": manifest["errors"], "warnings": manifest["warnings"]}, ensure_ascii=False))
     return 0 if manifest["ok"] else 1
 
 

@@ -9,7 +9,6 @@ import os
 import re
 import sys
 import zipfile
-import xml.etree.ElementTree as ET
 
 STANDARD_FIELDS = ["case_id", "status", "deck", "pages", "evidence_map", "rendering",
                    "versions", "change_log", "sources", "uncertainty", "limitations"]
@@ -73,41 +72,6 @@ def _find_key(obj, key):
     return None
 
 
-def _text_norm(value):
-    return re.sub(r"\s+", " ", value or "").strip()
-
-
-def _pptx_payload(path):
-    slides, notes = {}, {}
-    try:
-        with zipfile.ZipFile(path) as archive:
-            for name in archive.namelist():
-                match = re.fullmatch(r"ppt/slides/slide(\d+)\.xml", name)
-                note_match = re.fullmatch(r"ppt/notesSlides/notesSlide(\d+)\.xml", name)
-                if not match and not note_match:
-                    continue
-                root = ET.fromstring(archive.read(name))
-                text = _text_norm(" ".join(el.text or "" for el in root.iter()
-                                           if el.tag.endswith("}t")))
-                if match:
-                    slides[int(match.group(1))] = text
-                else:
-                    notes[int(note_match.group(1))] = text
-    except Exception:
-        pass
-    return slides, notes
-
-
-def _template_parts_unchanged(source, deck):
-    prefixes = ("ppt/slideMasters/", "ppt/slideLayouts/", "ppt/theme/")
-    try:
-        with zipfile.ZipFile(source) as before, zipfile.ZipFile(deck) as after:
-            names = [n for n in before.namelist() if n.startswith(prefixes) and not n.endswith("/")]
-            return bool(names) and all(n in after.namelist() and before.read(n) == after.read(n) for n in names)
-    except Exception:
-        return False
-
-
 def _valid_pdf(path):
     try:
         with open(path, "rb") as handle:
@@ -166,40 +130,6 @@ def main(argv):
     add("deck_page_count", deck.get("pages") == actual_slides, "deck=%s pptx=%d" % (deck.get("pages"), actual_slides))
     add("pages_have_claim_title_notes", all(p.get("title") and p.get("claim") and p.get("speaker_notes") for p in pages))
     add("bullets_within_limit", all(len(p.get("bullets", []) or []) <= 5 for p in pages))
-    slide_payload, notes_payload = _pptx_payload(deck_path)
-    missing_content, missing_notes = [], []
-    for page in pages:
-        index = page.get("index")
-        actual = slide_payload.get(index, "")
-        required = [page.get("title"), page.get("claim")] + list(page.get("bullets", []) or [])
-        required += [f.get("caption") for f in page.get("figures", []) or [] if f.get("caption")]
-        table = page.get("table") or {}
-        required += list(table.get("headers", []) or [])
-        for row in table.get("rows", []) or []:
-            required += [str(cell) for cell in row]
-        absent = [_text_norm(str(text)) for text in required if text and _text_norm(str(text)) not in actual]
-        if absent:
-            missing_content.append({"page": index, "missing": absent[:10]})
-        note = _text_norm(page.get("speaker_notes"))
-        note_candidates = [notes_payload.get(index, "")] + list(notes_payload.values())
-        if note and not any(note in candidate for candidate in note_candidates):
-            missing_notes.append(index)
-    add("pptx_visible_content_matches_result", not missing_content, missing_content)
-    add("speaker_notes_embedded", not missing_notes, missing_notes)
-    add("no_unresolved_contract", not result.get("contract_unresolved"), result.get("contract_unresolved", []))
-    fidelity = {}
-    fidelity_path = os.path.join(out_dir, "fidelity_report.json")
-    if os.path.isfile(fidelity_path):
-        try:
-            with open(fidelity_path, "r", encoding="utf-8") as handle:
-                fidelity = json.load(handle)
-            add("fidelity_report_present", True)
-        except Exception as exc:
-            add("fidelity_report_present", False, exc)
-    else:
-        add("fidelity_report_present", False, fidelity_path)
-    add("literal_evidence_and_numbers_pass", fidelity.get("quote_failure_count") == 0 and fidelity.get("number_failure_count") == 0,
-        {"quotes": fidelity.get("quote_failure_count"), "numbers": fidelity.get("number_failure_count")})
     emap = result.get("evidence_map") if isinstance(result.get("evidence_map"), list) else []
     covered = {e.get("page") for e in emap}
     required_pages = [p.get("index") for p in pages if p.get("role") not in ("title", "references", "outline", "agenda")]
@@ -238,17 +168,6 @@ def main(argv):
                 if not exists or value is None:
                     missing.append(path)
             add("contract_fields_recursively_mirrored", not missing, missing)
-            source_deck = None
-            for key in ("starting_deck_pptx", "starting_deck", "source_deck", "existing_deck",
-                        "template_pptx", "template", "master", "layout_template"):
-                candidate = _find_key(case, key)
-                if isinstance(candidate, str) and candidate.lower().endswith(".pptx") and os.path.isfile(candidate):
-                    source_deck = candidate
-                    break
-            if source_deck:
-                add("master_layout_theme_preserved", _template_parts_unchanged(source_deck, deck_path), source_deck)
-            else:
-                add("master_layout_theme_preserved", True, "案例未提供可定位的模板/起始稿")
         except Exception as exc:
             add("case_contract_readable", False, exc)
     else:

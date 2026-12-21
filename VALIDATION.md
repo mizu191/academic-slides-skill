@@ -1,67 +1,61 @@
-# VALIDATION：题目要求核验与本地测试边界
+# VALIDATION：要求核验与本地测试记录
 
-## 1. 基线选择
+## 1. 版本与基线
 
-- 172714：有效分数 67.33，已存档。
-- 172803：平台 evaluation_error，无有效内容分数，未作为质量回退依据。
-- 172915：有效分数 75，高于旧基线；本轮从该版继续并另存 75 分快照。
+| 版本 | attempt | 有效得分 | 处置 |
+|---|---|---|---|
+| v1 | 172714 | 67.33 | 存档 |
+| v2 | 172803 | 无（平台执行错误） | 不作为质量依据 |
+| v3 | 172915 | 75 | 存档，本版基底 |
+| v4 | 173298 | 68.67 | 退分版本，存档 `archive/v4-score6867`，不再使用 |
 
-## 2. 本轮结构性改动
+v4 引入"单一流水线 + 强制质量门 + 编辑任务要求全页 plan"，得分下降。本版回到 v3 的分阶段流程，只加入不改变评分口径的保险与省时工具。
 
-| 层面 | 改动 | 防故障机理 |
+## 2. 本版改动
+
+| 改动 | 目的 | 失败时的表现 |
 |---|---|---|
-| 执行架构 | 新增 `run_pipeline.py`，一个完整 plan 驱动全部交付步骤 | 固定顺序执行质量门，失败非零并保留 partial |
-| 材料定位 | 新增 `prepare_materials.py` | 直接处理真实 PDF，保留逐页文本、页面图像、图表候选和 SHA-256 |
-| 图像来源 | 新增 `crop_asset.py` | 只允许 crop_only，记录坐标、来源页与输入输出哈希 |
-| 结果组装 | 新增 `assemble_result.py` | 从真实 manifest/report 派生 result，不再手工复制证据、渲染和版本字段 |
-| 契约适配 | 递归 JSON Schema、常见别名与真实 overrides | 未知字段不编造；补齐后可重新验收 |
-| PPT 内容 | claim/图注/表格/封面副题实际写入；严格图表结构校验 | 防止只写 JSON、缺图注、行列错位和封面内容丢失 |
-| 科学忠实 | 校验页面、图注、表格和口播所有数字 | 覆盖负号、样本量、千分位和科学计数法，拦截未命中内容 |
-| 整稿终检 | 直接解析 PPTX XML，比较 master/layout/theme 字节 | 防止内容未嵌入、备注丢失和母版被修改 |
-| 可恢复性 | 自动 deck_vN、change_log、pipeline_report 和 run.log | 每轮可复跑、可定位失败步骤、可回滚 |
+| `build_deck.py`：内容问题改为 warnings | 要点超限、缺 evidence、缺 claim、页数不符、缺图不再导致没有稿 | 仍生成完整 PPTX，返回 0，`manifest.json` 与输出列出每条 warning |
+| `build_deck.py --case` | 按 case.json 与 `/input` 自动定位模板、起始稿、相对图片路径 | 模板/起始稿确实不存在仍非零退出，不改用自制模板 |
+| `draft_result.py` | 从真实产物起草 result.json，自动证据映射、版本、渲染记录与递归契约镜像 | 映射不到的契约字段保持 null 并列入 uncertainty；无渲染时状态为 partial |
+| `find_figures.py` | 在论文页面图上自动检测图表候选并裁切 | 纯文字页不产生候选；候选标 `needs_visual_confirmation` |
+| `crop_asset.py` | 手工裁切并记录 provenance | 越界坐标拒绝 |
+| SKILL.md 时间分配 | 先走通一遍可审计整稿再润色 | — |
 
 ## 3. 题目要求逐项核验
 
-| 题目要求 | 实现与核验 |
+| 要求 | 实现与核验 |
 |---|---|
-| 运行前读 `/input/case.json` 和 `/input/task.md` | `init_case` 记录真实键树；SKILL 明确要求同时读 task.md 与约束 |
-| `/app/output/result.json` 含正确 case_id | 初始化即写 partial；组装器从输入重新写入；终检比较 case_id |
-| 原 output_contract 全字段 | 递归镜像嵌套 Schema/对象；未知字段 unresolved；终检逐路径检查 |
-| 可编辑演示文件 | 使用 python-pptx 生成/编辑；PPTX zip 与 presentation.xml 验证；原生表格与可编辑文本 |
-| 页级结构与主张 | 每页 index/role/title/claim/bullets/notes；PPTX XML 反向核对实际文本 |
-| 页级证据映射 | evidence 自动汇总为 evidence_map/page_audit；短引逐字匹配并标 verified |
-| 图表引用与来源 | 图像存在性、编号、图注、kind、来源页前置校验；裁切 provenance 可复核 |
-| 讲稿/备注 | 每页强制 speaker_notes；终检确认备注确实嵌入 PPTX |
-| 模板约束 | 缺失模板非零；输出与输入 master/layout/theme 字节比较 |
-| 生成/编辑/压缩/扩写/换语言 | 同一 page schema 支持整稿和编辑；编辑 diff 记录 old→new；单页稀疏编辑有独立回归 |
-| 最终页数约束 | build 校验生成页数；终检比较 PPTX、result 与 case 页数 |
-| 真实 PDF/PNG | PDF/PNG 文件签名、数量和连续页序检查；缺任一导出件非零 |
-| 版本记录 | 每次流水线保存 deck_vN，最终 deck.pptx；change_log 记录命令、耗时和返回码 |
-| 诚实 partial | 构建、证据、渲染、母版或契约失败均非零；限制/不确定性写入 result |
-| 9 类通用脚本 | 全部为 UTF-8 文本，无正式案例答案、预提取分析或测试替身 |
+| 运行前读 `/input/case.json` 与 `/input/task.md` | `init_case.py` 记录真实键树；SKILL 阶段 0 要求打印并确认约束 |
+| `/app/output/result.json` 含正确 `case_id` | 初始化写 partial 底稿；`draft_result.py` 从 case 写入；`final_check.py` 比对 |
+| 原 `output_contract` 全字段（含嵌套） | 草稿递归镜像；终检逐路径检查缺失 |
+| 可编辑演示文件 | python-pptx 生成/编辑；终检校验 PPTX 包结构与页数 |
+| 页级主张与结构 | 每页 title/claim/bullets/speaker_notes；claim 与要点写入正文占位符 |
+| 页级证据映射 | evidence 自动汇总为 evidence_map，短引逐字核验并标 `verified` |
+| 图表引用 | 原图裁切（自动候选或手工），label/caption/paper_page 进入 plan；provenance 记录来源页、坐标、哈希 |
+| 讲稿备注 | 每页 speaker_notes 写入备注页 |
+| 模板约束 | 只填内容；模板/起始稿缺失时失败而不替换 |
+| 生成/编辑/局部修改 | 生成模式与编辑模式共用 page schema；编辑记录 old→new diff；单页稀疏编辑有回归 |
+| 页数约束 | 生成页数与 `slide_count` 不符时告警；终检比对 case 页数 |
+| 真实 PDF/PNG | `render_verify.py` 缺导出件非零；终检校验文件签名与数量 |
+| 版本与变更记录 | `deck_v<n>.pptx`、`change_log`、`run.log` |
+| 诚实状态 | 稿子/证据/渲染不完整时 `partial` 并写 limitations |
 
-## 4. 本地回归覆盖
+## 4. 本地回归
 
-最终测试套件共 **80 项断言**，包括：
+最终套件 **78 项断言**，连续三轮：
 
-1. 默认、模板、自定义无占位符起始稿和任意单页编辑。
-2. claim、要点、图注、原生表格、讲稿与编辑 diff 的真实嵌入。
-3. 图片纵横比保持、Unicode、坏 JSON、空 deck、页数/页码/备注/证据缺失。
-4. 缺模板、缺起始稿、缺图片等路径必须失败。
-5. 正确证据短引、额外数据来源、伪造短引、错误百分数、小样本量、负科学计数法。
-6. 真实 PDF 文本提取、逐页文本/PNG、图表候选索引与哈希。
-7. 合法原图裁切、provenance 和越界裁切拒绝。
-8. 自动 result 组装、嵌套契约、未知字段 partial、真实 overrides 解除 unresolved。
-9. 一键流水线完整成功、模板成功与母版字节保持。
-10. 证据失败和渲染失败时返回非零、保留 PPTX/partial 和诊断。
-11. 递归契约缺失检出、PPTX 内容/备注核验、真实 PDF/PNG 页序。
+| 轮次 | 结果 |
+|---|---|
+| 1 | 78/78 |
+| 2 | 78/78 |
+| 3 | 78/78 |
 
-最终连续三轮完整回归结果：**80/80、80/80、80/80，全部通过**。
+覆盖：默认、模板、编辑、单页稀疏编辑、无占位符起始稿、原生表格、Unicode、坏 JSON、空 deck、缺模板、缺图、软性告警出稿、`--case` 自动定位、正确与伪造短引、错误数字、`draft_result` 嵌套契约与未知字段、不覆盖已有 result、无渲染时 partial、递归终检、PDF→PNG 页序、图表候选检测（文字页无候选、图表页命中、图注行索引、裁切 provenance）、手工裁切与越界拒绝。
 
-## 5. 明确测试边界
+## 5. 测试边界
 
-- 本地 Windows 环境无 LibreOffice。正向 PDF→PNG 使用测试专用 `soffice` 替身生成真实 PDF，再由真实 Poppler 转 PNG；只证明编排、命名、日志和终检接线，不证明 LibreOffice 字体、换行和版式质量。
-- 测试替身、wheel、fixtures 和运行缓存在 `localtest/`，不进入 Skill 提交包。
-- 脚本不能判断一条真实短引是否在语义上足以支撑复杂科学结论；这一步仍要求模型逐页审查 page_audit。
-- OCR、扫描件识别与正式隐藏案例内容未在本地测试；遇到低置信内容必须标不确定。
-- 所有本地科学文本与数字均为显式合成 fixtures，不是正式案例结果或基准成绩。
+- 本地 Windows 无 LibreOffice。正向 PDF→PNG 使用测试专用 `soffice` 替身，只验证编排、命名与终检接线，不代表真实字体与版式质量；正式运行必须查看真实 PNG。
+- `find_figures.py` 的候选基于版面墨迹分析，在双栏、含表格或图片混排的真实论文上可能漏检或误检，因此要求看图确认后再使用。
+- 测试中的论文、数字与图像均为合成 fixtures，不是正式案例结果或基准成绩。
+- 测试替身、wheel 与 fixtures 位于 `localtest/`，不进入提交包。
